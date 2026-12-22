@@ -8,6 +8,7 @@ from mavsdk.asyncio.plugins.action import ActionError
 from mavsdk.asyncio.plugins.mission import MissionError
 from mavsdk.plugins.telemetry import FlightMode
 
+from bv_autonomy.components.drone import PilotTookOver
 from bv_autonomy.components.drone import mavsdk_drone as md
 from bv_autonomy.types import Waypoint, WaypointSequence
 
@@ -380,3 +381,73 @@ async def test_a_one_point_mission_to_where_the_drone_already_is_flies_nothing(m
     await mavdrone.fly_mission(WaypointSequence([Waypoint(here.lat, here.lon, here.alt)]), 3.0, 1.0, reported.append)
     start.assert_not_awaited()
     assert reported == [0, 1]
+
+
+@pytest.fixture
+def flying(mavdrone):
+    """A drone in the air that PX4 is flying through a mission."""
+    mavdrone._armed = True
+    mavdrone._on_flight_mode(FlightMode.MISSION)
+    return mavdrone
+
+
+@pytest.mark.parametrize("mode", sorted(md._PILOT_MODES, key=lambda mode: mode.name))
+async def test_a_takeover_ends_the_flight_at_once(flying, clock, mode):
+    clock.step = lambda: flying._on_flight_mode(mode)
+    with pytest.raises(PilotTookOver):
+        await flying._wait_for_progress(lambda: False, lambda: 100, {FlightMode.MISSION}, "flight")
+    assert clock.now < md._MODE_GRACE_S
+    assert flying.pilot_in_control()
+
+
+@pytest.mark.parametrize("switches_back_to", [None, FlightMode.HOLD])
+async def test_nothing_is_sent_after_a_takeover(flying, clock, switches_back_to):
+    flying._on_flight_mode(FlightMode.POSCTL)
+    if switches_back_to:
+        flying._on_flight_mode(switches_back_to)
+    flying._action = SimpleNamespace(arm=AsyncMock(), hold=AsyncMock(), land=AsyncMock(), return_to_launch=AsyncMock())
+    flying._mission = SimpleNamespace(upload_mission=AsyncMock(), start_mission=AsyncMock())
+    for command in (flying.arm, flying.hold, flying.land, flying.return_home,
+                    lambda: flying.goto(Waypoint(0.001, 0, 20))):
+        with pytest.raises(PilotTookOver):
+            await command()
+    for sent in (*vars(flying._action).values(), *vars(flying._mission).values()):
+        sent.assert_not_awaited()
+
+
+async def test_a_takeover_during_an_upload_stops_the_mission_from_starting(flying, clock):
+    async def upload(plan):
+        flying._on_flight_mode(FlightMode.POSCTL)
+
+    flying._mission = SimpleNamespace(upload_mission=upload, start_mission=AsyncMock())
+    with pytest.raises(PilotTookOver):
+        await flying.goto(Waypoint(0.001, 0, 20))
+    flying._mission.start_mission.assert_not_awaited()
+
+
+def test_a_takeover_is_noticed_through_an_unknown_mode(flying):
+    flying._on_flight_mode(FlightMode.UNKNOWN)
+    flying._on_flight_mode(FlightMode.POSCTL)
+    flying._on_flight_mode(FlightMode.HOLD)
+    assert flying.pilot_in_control()
+
+
+@pytest.mark.parametrize("armed", [False, True])
+async def test_starting_in_a_pilot_mode_still_takes_commands(clock, armed):
+    drone = md.MavsdkDrone()
+    drone._armed = armed
+    drone._on_flight_mode(FlightMode.POSCTL)
+    assert drone.pilot_in_control()
+
+    async def enter_hold():
+        drone._on_flight_mode(FlightMode.HOLD)
+
+    await drone._command(enter_hold, lambda: drone._flight_mode == FlightMode.HOLD, "hold")
+    assert not drone.pilot_in_control()
+
+
+def test_changing_mode_while_disarmed_is_not_a_takeover(mavdrone):
+    mavdrone._on_flight_mode(FlightMode.HOLD)
+    mavdrone._on_flight_mode(FlightMode.POSCTL)
+    mavdrone._on_flight_mode(FlightMode.HOLD)
+    assert not mavdrone.pilot_in_control()

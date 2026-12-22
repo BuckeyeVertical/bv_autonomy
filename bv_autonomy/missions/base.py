@@ -1,12 +1,15 @@
+import asyncio
 import json
 import logging
 import os
 import sys
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import ClassVar
 
+from bv_autonomy.components.drone import PilotTookOver
 
 log = logging.getLogger(__name__)
 _handlers: list[logging.Handler] = []
@@ -73,6 +76,22 @@ def start_logging(directory: Path) -> Path:
     return path
 
 
+async def confirm(prompt: str) -> bool:
+    """Asks the operator to type y, keeping telemetry and the dashboard running and letting Ctrl-C exit at once."""
+    loop = asyncio.get_running_loop()
+    answer = loop.create_future()
+
+    def ask():
+        try:
+            reply = input(prompt)
+        except EOFError:
+            reply = ""
+        loop.call_soon_threadsafe(lambda: answer.done() or answer.set_result(reply))
+
+    threading.Thread(target=ask, daemon=True).start()
+    return (await answer).strip().lower() == "y"
+
+
 @dataclass
 class MissionState(ABC):
     """What's left of a mission, saved as it changes so a stopped mission can resume.
@@ -108,7 +127,9 @@ class Mission(ABC):
         try:
             await self.run()
         except BaseException as error:
-            if isinstance(error, Exception):
+            if isinstance(error, PilotTookOver):
+                log.warning("mission stopped because the safety pilot took over")
+            elif isinstance(error, Exception):
                 log.exception("mission failed")
             else:
                 log.warning("mission stopped")

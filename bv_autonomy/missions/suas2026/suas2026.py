@@ -150,9 +150,11 @@ class Suas2026(Mission):
             log.info("operator pressed return home")
 
     async def on_abort(self):
-        """Holds the drone where it is so the operator can take over or the mission can resume."""
+        """Holds the drone where it is so the mission can resume, unless the safety pilot is flying it."""
         self.gcs.report("mission_state", {"state": "aborted"})
-        if self.drone.in_air():
+        if self.drone.pilot_in_control():
+            log.warning("leaving the drone to the safety pilot")
+        elif self.drone.in_air():
             log.warning("holding where it is")
             await self.drone.hold()
 

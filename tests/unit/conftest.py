@@ -14,6 +14,7 @@ from bv_autonomy.components.platform import FakePlatform
 from bv_autonomy.components.stitcher import FakeStitcher
 from bv_autonomy.missions import base
 from bv_autonomy.missions.suas2026 import MissionState, Site, Suas2026
+from bv_autonomy.missions.suas2027 import MissionState as MissionState2027
 from bv_autonomy.types import Frame, Intrinsics, Pose, Waypoint, WaypointSequence
 
 
@@ -93,6 +94,10 @@ def isolate_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "SUAS2026_OUTPUT", tmp_path / "output" / "suas2026")
     monkeypatch.setattr(base.MissionState, "path", state_path, raising=False)
     monkeypatch.setattr(MissionState, "path", state_path)
+    state_path_2027 = tmp_path / "state" / "mission_state_2027.json"
+    monkeypatch.setattr(paths, "SUAS2027_STATE", state_path_2027)
+    monkeypatch.setattr(paths, "SUAS2027_OUTPUT", tmp_path / "output" / "suas2027")
+    monkeypatch.setattr(MissionState2027, "path", state_path_2027)
 
 
 @pytest_asyncio.fixture(autouse=True)

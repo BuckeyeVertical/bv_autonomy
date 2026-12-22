@@ -14,7 +14,7 @@ from mavsdk.asyncio.plugins.mission import MissionAsync, MissionError, MissionIt
 from mavsdk.asyncio.plugins.telemetry import TelemetryAsync
 from mavsdk.plugins.telemetry import FlightMode
 
-from bv_autonomy.components.drone.base import Drone
+from bv_autonomy.components.drone.base import Drone, PilotTookOver
 from bv_autonomy.types import Pose, Waypoint, WaypointSequence
 
 _EARTH_R = 6378137.0
@@ -23,6 +23,8 @@ _RETRIES = 3
 _STALL_S = 60.0
 _CLOSER_M = 3.0
 _MODE_GRACE_S = 2.0
+_PILOT_MODES = {FlightMode.MANUAL, FlightMode.ALTCTL, FlightMode.POSCTL, FlightMode.ACRO, FlightMode.STABILIZED,
+                FlightMode.RATTITUDE}
 
 log = logging.getLogger(__name__)
 _mavsdk_log = logging.getLogger("mavsdk")
@@ -39,6 +41,10 @@ class MavsdkDrone(Drone):
 
     Cancelling a command (e.g. cancelling run() mid-goto) does not stop the aircraft; PX4 keeps
     flying what it was told. Call hold(), land() or return_home() to stop it.
+
+    If PX4 goes from flying itself to a mode flown with the sticks while armed, the pilot has taken over:
+    whatever is running raises PilotTookOver and nothing more is sent, even if the pilot switches back.
+    A new connection starts afresh, so resuming a mission can take control again.
     """
 
     def __init__(self, address: str = "udpin://0.0.0.0:14540"):
@@ -58,6 +64,8 @@ class MavsdkDrone(Drone):
         self._armed = False
         self._in_air = False
         self._flight_mode = FlightMode.UNKNOWN
+        self._flying_itself = False
+        self._pilot_took_over = False
         self._health = None
         self._mission_progress = None
         self._velocity = None
@@ -229,10 +237,19 @@ class MavsdkDrone(Drone):
     def in_air(self) -> bool:
         return self._in_air
 
+    def pilot_in_control(self) -> bool:
+        return self._pilot_took_over or self._flight_mode in _PILOT_MODES
+
+    def _check_pilot(self) -> None:
+        """Raises if the pilot has taken over."""
+        if self._pilot_took_over:
+            raise PilotTookOver("the safety pilot took over")
+
     async def _command(self, send, accepted, name: str, always_send: bool = False) -> None:
         """Sends a command until telemetry shows it took effect, retrying when PX4 doesn't respond."""
         error = None
         for attempt in range(_RETRIES):
+            self._check_pilot()
             if accepted() and not (always_send and attempt == 0):
                 return
             try:
@@ -247,6 +264,7 @@ class MavsdkDrone(Drone):
     async def _start_mission(self, items: list[MissionItem], last: Waypoint, tolerance: float) -> None:
         async def start():
             await self._mission.upload_mission(MissionPlan(items))
+            self._check_pilot()
             await self._mission.start_mission()
 
         def started():
@@ -279,6 +297,7 @@ class MavsdkDrone(Drone):
         last_progress = time.monotonic()
         left_modes = None
         while not done():
+            self._check_pilot()
             now = time.monotonic()
             if self._flight_mode not in modes:
                 left_modes = left_modes or now
@@ -299,6 +318,7 @@ class MavsdkDrone(Drone):
     async def _wait(self, condition, timeout: float, what: str) -> None:
         deadline = time.monotonic() + timeout
         while not condition():
+            self._check_pilot()
             if time.monotonic() > deadline:
                 raise TimeoutError(f"timed out after {timeout:.0f} s waiting for {what}")
             await asyncio.sleep(0.05)
@@ -317,6 +337,11 @@ class MavsdkDrone(Drone):
         if mode != self._flight_mode:
             log.debug("PX4 flight mode %s", mode.name)
         self._flight_mode = mode
+        if mode in _PILOT_MODES and self._flying_itself and self._armed and not self._pilot_took_over:
+            log.warning("the safety pilot took over in %s", mode.name)
+            self._pilot_took_over = True
+        if mode != FlightMode.UNKNOWN:
+            self._flying_itself = mode not in _PILOT_MODES
 
     def _on_position(self, position) -> None:
         self._position = position

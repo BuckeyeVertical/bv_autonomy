@@ -1,0 +1,35 @@
+import argparse
+import asyncio
+
+from bv_autonomy import paths
+from bv_autonomy.components.platform import SimPlatform
+from bv_autonomy.missions.base import confirm, start_logging
+from bv_autonomy.missions.suas2027 import MissionState, Suas2027, sites
+
+SITE = sites.SIM
+
+
+async def main(lap: str | None, resume: bool):
+    """Flies the named version of the lap, or carries on with the last run's if resuming."""
+    if not resume:
+        paths.archive_outputs(paths.SUAS2027_OUTPUT)
+    start_logging(paths.SUAS2027_OUTPUT / "logs")
+    state = MissionState.load() if resume else MissionState.new(SITE.laps[lap])
+    state.save()
+    mission = Suas2027(state, SimPlatform())
+    try:
+        await mission.connect(resuming=resume)
+        if not await confirm("Preflight checks passed. Start the mission? [y/N] "):
+            return
+        await mission.start()
+    finally:
+        await mission.disconnect()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--lap", choices=SITE.laps, help="the version of the lap the judge picked")
+    choice.add_argument("--resume", action="store_true", help="carry on from the start of the lap the last run was on")
+    args = parser.parse_args()
+    asyncio.run(main(args.lap, args.resume))

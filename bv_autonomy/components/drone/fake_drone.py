@@ -6,7 +6,7 @@ import math
 import time
 from collections.abc import Callable
 
-from bv_autonomy.components.drone.base import Drone
+from bv_autonomy.components.drone.base import Drone, PilotTookOver
 from bv_autonomy.types import Pose, Waypoint, WaypointSequence
 
 _EARTH_R = 6378137.0
@@ -31,6 +31,7 @@ class FakeDrone(Drone):
         self._drain = battery_drain_per_s
         self._battery = 1.0
         self._armed = False
+        self._pilot_took_over = False
         self._target: Waypoint | None = None
         self._speed = speed
         self._task: asyncio.Task | None = None
@@ -48,6 +49,7 @@ class FakeDrone(Drone):
         self._task = None
 
     async def arm(self) -> None:
+        self._check_pilot()
         self._armed = True
 
     async def disarm(self) -> None:
@@ -85,6 +87,7 @@ class FakeDrone(Drone):
                 on_progress(reached)
 
     async def hold(self) -> None:
+        self._check_pilot()
         self._target = None
 
     async def land(self) -> None:
@@ -121,9 +124,24 @@ class FakeDrone(Drone):
     def in_air(self) -> bool:
         return self._position.alt > 0.05
 
+    def pilot_in_control(self) -> bool:
+        return self._pilot_took_over
+
+    def take_over(self) -> None:
+        """Plays the safety pilot taking control, which stops the drone where it is."""
+        self._pilot_took_over = True
+        self._target = None
+
+    def _check_pilot(self) -> None:
+        """Raises if the pilot has taken over."""
+        if self._pilot_took_over:
+            raise PilotTookOver("the safety pilot took over")
+
     async def _fly_to(self, point: Waypoint, speed: float, tolerance: float) -> None:
+        self._check_pilot()
         self._target, self._speed = point, speed
         while _offset_m(self._position, point)[3] > tolerance:
+            self._check_pilot()
             if self._target is not point:
                 return
             await asyncio.sleep(_TICK_S)

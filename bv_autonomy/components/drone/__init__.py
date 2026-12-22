@@ -1,7 +1,7 @@
-from .base import Drone
+from .base import Drone, PilotTookOver
 from .fake_drone import FakeDrone
 
-__all__ = ["Drone", "FakeDrone", "MavsdkDrone"]
+__all__ = ["Drone", "PilotTookOver", "FakeDrone", "MavsdkDrone"]
 
 
 def __getattr__(name: str):

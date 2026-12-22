@@ -4,6 +4,10 @@ from collections.abc import Callable
 from bv_autonomy.types import Pose, Waypoint, WaypointSequence
 
 
+class PilotTookOver(RuntimeError):
+    """The safety pilot took control, so the drone won't take any more flight commands from this program."""
+
+
 class Drone(ABC):
     @abstractmethod
     async def connect(self) -> None: ...
@@ -76,3 +80,10 @@ class Drone(ABC):
 
     @abstractmethod
     def in_air(self) -> bool: ...
+
+    @abstractmethod
+    def pilot_in_control(self) -> bool:
+        """Returns whether the safety pilot is flying, or has taken over at any time since connecting.
+
+        After a takeover every flight command raises PilotTookOver.
+        """

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
+from bv_autonomy.components.drone import PilotTookOver
 from bv_autonomy.components.platform import FakePlatform, Platform
 from bv_autonomy.missions.suas2026 import MissionState, Site
 from bv_autonomy.missions.suas2026.suas2026 import MIN_BATTERY
@@ -401,3 +402,14 @@ async def test_a_failing_stop_still_stops_everything_after_it(make_mission, dron
     assert raised.value is error
     assert stopped == ["detector", "stitcher", "platform"]
     assert any(r.levelno == logging.ERROR and r.exc_info for r in caplog.records)
+
+
+async def test_a_pilot_takeover_stops_the_mission_without_commanding_the_drone(make_mission, drone, gcs):
+    task = asyncio.create_task(make_mission().start())
+    await gcs.wait_reached(2)
+    drone.take_over()
+    with pytest.raises(PilotTookOver):
+        await asyncio.wait_for(task, 2)
+    assert drone.holds == 0
+    assert drone.in_air()
+    assert gcs.reports[-1] == ("mission_state", {"state": "aborted"})
