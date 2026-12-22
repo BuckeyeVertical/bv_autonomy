@@ -1,10 +1,12 @@
 import asyncio
+import base64
 import json
 import logging
 import os
 import sys
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -92,11 +94,33 @@ async def confirm(prompt: str) -> bool:
     return (await answer).strip().lower() == "y"
 
 
+async def fly_until(flight: Awaitable, stop: Awaitable) -> bool:
+    """Runs a flight until it finishes or the wait to stop it does, and returns whether it was cut short.
+
+    Whichever is still running is cancelled, and an error in either is raised.
+    """
+    flying, stopping = asyncio.ensure_future(flight), asyncio.ensure_future(stop)
+    try:
+        done, _ = await asyncio.wait({flying, stopping}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        flying.cancel()
+        stopping.cancel()
+        await asyncio.wait({flying, stopping})
+    for task in done:
+        task.result()
+    return flying not in done
+
+
+def _encode_bytes(value: bytes) -> str:
+    """Returns bytes as text that can be saved as JSON."""
+    return base64.b64encode(value).decode()
+
+
 @dataclass
 class MissionState(ABC):
     """What's left of a mission, saved as it changes so a stopped mission can resume.
 
-    Subclasses add the fields, set path, and write from_dict.
+    Subclasses add the fields, set path, and write from_dict. Bytes are saved as base64 text.
     """
 
     path: ClassVar[Path]
@@ -104,7 +128,7 @@ class MissionState(ABC):
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self)))
+        tmp.write_text(json.dumps(asdict(self), default=_encode_bytes))
         os.replace(tmp, self.path)
 
     @classmethod

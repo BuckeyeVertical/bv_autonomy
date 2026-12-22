@@ -16,11 +16,11 @@ class Sighting:
 
 
 class ConfirmationWindow:
-    """A label is found once it's seen in `hits` of the last `frames` frames, each sighting within
-    `radius_m` of the one before.
+    """A target is confirmed once it's seen at one place in `hits` of the last `frames` frames, where one place
+    means within `radius_m`.
 
-    Hits needn't be consecutive: requiring that threw away real targets on one missed frame, and
-    a false positive that flickers between places is caught by the distance check anyway.
+    Sightings are grouped by place, so a false one elsewhere can't hide a real target, and several targets can
+    be confirmed at once. Hits needn't be consecutive: requiring that threw away real targets on one missed frame.
     Pass only sightings still worth confirming; the window doesn't know which targets are handled.
     """
 
@@ -36,17 +36,35 @@ class ConfirmationWindow:
     def clear(self) -> None:
         self._frames.clear()
 
-    def add(self, sightings: list[Sighting]) -> Sighting | None:
-        """Adds one frame's sightings and returns a target once one is confirmed."""
+    def add(self, sightings: list[Sighting]) -> list[Sighting]:
+        """Adds one frame's sightings and returns the targets now confirmed, each at the average of its hits."""
         self._frames.append(sightings)
-        for label in self._class_ids:
-            seen = [next(s for s in frame if s.label == label) for frame in self._frames
-                    if any(s.label == label for s in frame)]
-            if len(seen) < self._hits:
-                continue
-            if all(distance_m(a.position, b.position) <= self._radius_m for a, b in zip(seen, seen[1:])):
-                return Sighting(label, _centroid([s.position for s in seen]))
-        return None
+        groups = [self._group_around(sighting) for frame in self._frames for sighting in frame
+                  if sighting.label in self._class_ids]
+        confirmed: list[Sighting] = []
+        for group in sorted(groups, key=len, reverse=True):
+            target = Sighting(group[0].label, _centroid([s.position for s in group]))
+            if len(group) >= self._hits and not any(self._same_place(target, c) for c in confirmed):
+                confirmed.append(target)
+        return confirmed
+
+    def forget(self, target: Sighting) -> None:
+        """Drops the sightings of a target that's been handled, leaving the rest of the window as it was."""
+        for i, frame in enumerate(self._frames):
+            self._frames[i] = [s for s in frame if not self._same_place(s, target)]
+
+    def _group_around(self, center: Sighting) -> list[Sighting]:
+        """Returns the closest sighting to this one from each frame that saw the same target."""
+        group = []
+        for frame in self._frames:
+            matches = [s for s in frame if self._same_place(s, center)]
+            if matches:
+                group.append(min(matches, key=lambda s: distance_m(s.position, center.position)))
+        return group
+
+    def _same_place(self, a: Sighting, b: Sighting) -> bool:
+        """Returns whether two sightings could be of the same target."""
+        return a.label == b.label and distance_m(a.position, b.position) <= self._radius_m
 
     def describe(self) -> str:
         """Returns one short line showing which of the recent frames saw each label, oldest first."""

@@ -14,7 +14,7 @@ from bv_autonomy.components.platform import Platform, stop_all
 from bv_autonomy.components.stitcher import OpencvStitcher
 from bv_autonomy.missions import base
 from bv_autonomy.missions.base import Mission
-from bv_autonomy.missions.suas2026.confirmation import ConfirmationWindow, Sighting, distance_m, wanted
+from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting, distance_m, wanted
 from bv_autonomy.types import ApprovalRequest, Detection, Intrinsics, StitchProgress, Waypoint, WaypointSequence
 
 log = logging.getLogger(__name__)
@@ -314,9 +314,9 @@ class Suas2026(Mission):
             if wanted_now:
                 log.debug("window %s", self.window.describe())
             if confirmed:
-                log.info("confirmed the %s at %.6f, %.6f", confirmed.label, confirmed.position.lat,
-                         confirmed.position.lon)
-                return confirmed
+                target = confirmed[0]
+                log.info("confirmed the %s at %.6f, %.6f", target.label, target.position.lat, target.position.lon)
+                return target
 
     async def check_target(self, target: Sighting):
         """Stops over a target, finds it again, and asks the operator whether it's real."""

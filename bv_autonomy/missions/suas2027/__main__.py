@@ -14,9 +14,10 @@ async def main(lap: str | None, resume: bool):
     if not resume:
         paths.archive_outputs(paths.SUAS2027_OUTPUT)
     start_logging(paths.SUAS2027_OUTPUT / "logs")
-    state = MissionState.load() if resume else MissionState.new(SITE.laps[lap])
+    platform = SimPlatform()
+    state = MissionState.load() if resume else MissionState.new(SITE, lap, platform.intrinsics)
     state.save()
-    mission = Suas2027(state, SimPlatform())
+    mission = Suas2027(state, platform)
     try:
         await mission.connect(resuming=resume)
         if not await confirm("Preflight checks passed. Start the mission? [y/N] "):

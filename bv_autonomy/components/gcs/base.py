@@ -33,7 +33,7 @@ class Gcs(ABC):
     @abstractmethod
     async def ask(self, request: ApprovalRequest, timeout: float) -> bool | None:
         """Asks the operator to approve a target and returns their answer, or None if they don't answer in
-        time.
+        time. A timeout of 0 waits for as long as they take.
         """
 
     @abstractmethod

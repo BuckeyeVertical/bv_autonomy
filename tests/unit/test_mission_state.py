@@ -4,7 +4,7 @@ import pytest
 
 from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
 from bv_autonomy.missions.suas2026 import MissionState
-from bv_autonomy.missions.suas2026.confirmation import Sighting
+from bv_autonomy.missions.confirmation import Sighting
 from bv_autonomy.missions.suas2026.suas2026 import LAP_COUNT
 from bv_autonomy.types import StitchProgress, Waypoint, WaypointSequence
 

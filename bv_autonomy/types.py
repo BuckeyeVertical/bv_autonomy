@@ -60,11 +60,14 @@ class Detection:
 
 @dataclass
 class ApprovalRequest:
+    """A target for the operator to approve. Its position is the average of `hits` sightings."""
+
     label: str
     position: Waypoint
     confidence: float
     crop: bytes
     drone_position: Waypoint
+    hits: int = 1
 
 
 @dataclass

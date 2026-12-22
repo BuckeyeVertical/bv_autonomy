@@ -25,13 +25,15 @@ From `bv_autonomy`:
 uv run python -m bv_autonomy.missions.suas2026
 ```
 
-For SUAS 2027, which only flies the laps so far, name the version of the lap to fly from
-`bv_autonomy/missions/suas2027/sites.py`:
+For SUAS 2027, name the version of the lap to fly from `bv_autonomy/missions/suas2027/sites.py`:
 
 ```bash
 uv run python -m bv_autonomy.missions.suas2027 --lap a
 ```
 
+Its scan doesn't stop for targets. Each one confirmed waits in a queue on the dashboard: Approve
+delivers to it, and Reject moves on to the next. Until you answer, each new sighting of the target is
+averaged into the position it delivers to. After the scan the drone holds until all are answered.
 Resuming it with `--resume` starts the lap it was on again. Its outputs are in `output/suas2027/`.
 
 Type `y` when it asks `Start the mission? [y/N]`.

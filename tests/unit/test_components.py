@@ -1,5 +1,6 @@
 import asyncio
 import math
+import time
 
 import numpy as np
 import pytest
@@ -183,3 +184,15 @@ def test_new_run_dir_stays_under_configured_output(tmp_path):
     assert path.parent == tmp_path / "output"
     assert path.name.endswith("_test")
     assert not path.exists()
+
+
+async def test_fake_detector_takes_its_time_and_adds_false_detections(frame):
+    detector = FakeDetector([], false_rate=1.0, false_label="tent", detect_s=0.05, seed=3)
+    await detector.start()
+    began = time.monotonic()
+    first, second = [(await detector.detect(frame))[0] for _ in range(2)]
+    assert time.monotonic() - began >= 0.09
+    assert first.label == second.label == "tent"
+    assert first.box != second.box
+    for x1, y1, x2, y2 in (first.box, second.box):
+        assert 0 <= x1 < x2 <= 100 and 0 <= y1 < y2 <= 100
