@@ -1,200 +1,157 @@
-"""Drone-side server for the bv_gcs web dashboard, replacing bv_gcs's ROS approval_node.
+"""Server for the dashboard in the bv_gcs repo, which the operator opens in a browser.
 
-Speaks approval_node's protocol (bv_gcs web/src/net/types.ts), so the dashboard works unchanged:
-JSON over a WebSocket at /ws, the detection crop at /frame/<id>, and the built frontend at /.
+    /ws               sends the page the whole state several times a second, and hears what the operator does
+    /camera.jpg       the camera's next frame, shrunk
+    /crop/<id>.jpg    the picture of the target being asked about
+    /                 the page, once it's built in bv_gcs/web
+
+The page keeps nothing of its own. It's sent everything it shows each time, so it's right again as soon as it
+reconnects, and a button only looks pressed once the mission has been told.
 """
 
 import asyncio
 import contextlib
-import json
 import logging
+import math
 import time
 import uuid
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import cv2
+import numpy as np
 from aiohttp import WSMsgType, web
 
 from bv_autonomy import paths
+from bv_autonomy.components.camera import Camera
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.components.gcs.base import Gcs
-from bv_autonomy.types import ApprovalRequest, Frame
+from bv_autonomy.types import ApprovalRequest
 
 log = logging.getLogger(__name__)
 
-_PAYLOAD_KEYS = {
-    "mission_state": "data",
-    "path_progress": "progress",
-    "confirm_window": "window",
-    "drone_fix": None,
-}
+_STATE_PERIOD_S = 0.2
+_FRAME_TIMEOUT_S = 2.0
+_SHUTDOWN_TIMEOUT_S = 0.5
+
+
+@dataclass
+class _Question:
+    """A target the operator is being asked about."""
+
+    request: ApprovalRequest
+    timeout: float
+    answer: asyncio.Future
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    asked: float = field(default_factory=time.monotonic)
+
+    def describe(self) -> dict:
+        """Returns what the page shows about the target, except its picture, which the page fetches by id."""
+        left = max(0, math.ceil(self.asked + self.timeout - time.monotonic())) if self.timeout else None
+        return {
+            "id": self.id,
+            "label": self.request.label,
+            "position": asdict(self.request.position),
+            "confidence": self.request.confidence,
+            "hits": self.request.hits,
+            "timeout": self.timeout,
+            "seconds_left": left,
+        }
 
 
 class BvGcs(Gcs):
-    """Relays approvals and status between the mission and the operator's browser.
+    """Shows the operator the mission in their browser, and tells the mission what they do.
 
-    The GCS is never an authority: ask() returns None when nobody answers in time, and the
-    mission decides what that means. The operator's End laps and Return home buttons only set
-    signal("end_laps") and signal("return_home"); the mission has to act on them.
+    It decides nothing: ask() returns None when nobody answers in time, a button only sets its signal, and what
+    either means is up to the mission.
 
-    report() events the dashboard shows:
-        report("mission_state", {"state": "lap"})        # "lap" enables End laps
-        report("path_progress", {"phase": "scan", "completed": 3, "target": 4, "total": 10,
-                                 "segment_start": [lat, lon], "segment_end": [lat, lon]})
-    With a drone given, the drone's position is sent on its own every fix_interval seconds.
+    The page asks for the video one picture at a time. A slow radio then lowers the frame rate instead of making
+    the video late, and nothing is shrunk or sent while nobody is watching.
     """
 
     def __init__(
         self,
+        drone: Drone,
+        camera: Camera,
         host: str = "0.0.0.0",
         port: int = 8765,
         web_dist: str | Path = paths.GCS_WEB_DIST,
-        drone: Drone | None = None,
-        class_ids: dict[str, int] | None = None,
-        fix_interval: float = 0.5,
+        video_width: int = 960,
+        video_quality: int = 50,
     ):
-        """Sets up the server that connects the mission to the operator's dashboard."""
+        """Sets up the server for a drone and its camera, with the width and JPEG quality to send video at."""
+        self._drone = drone
+        self._camera = camera
         self._host = host
         self._port = port
         self._dist = Path(web_dist)
-        self._drone = drone
-        self._class_ids = dict(class_ids or {})
-        self._fix_interval = fix_interval
+        self._video_width = video_width
+        self._video_quality = video_quality
 
         self._runner: web.AppRunner | None = None
-        self._fix_task: asyncio.Task | None = None
-        self._clients: set[web.WebSocketResponse] = set()
-        self._state: dict[str, object] = {}
-        self._crops: dict[str, bytes] = {}
+        self._reports: dict[str, object] = {}
         self._signals: dict[str, asyncio.Event] = {}
-        self._pending: dict | None = None
-        self._pending_since = 0.0
-        self._answer: asyncio.Future | None = None
+        self._question: _Question | None = None
 
     async def start(self) -> None:
-        self._runner = web.AppRunner(self._build_app())
+        self._runner = web.AppRunner(self._build_app(), access_log=None, shutdown_timeout=_SHUTDOWN_TIMEOUT_S)
         await self._runner.setup()
         await web.TCPSite(self._runner, self._host, self._port).start()
-        if self._drone is not None:
-            self._fix_task = asyncio.create_task(self._send_fixes())
         log.info("GCS dashboard on http://%s:%d", self._host, self._port)
 
     async def stop(self) -> None:
-        if self._fix_task is not None:
-            self._fix_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._fix_task
-            self._fix_task = None
-        for ws in list(self._clients):
-            await ws.close()
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
 
-    def report(self, event: str, data: dict) -> None:
-        value = data["state"] if event == "mission_state" else data
-        if self._state.get(event) == value:
-            return
-        self._state[event] = value
-        self._broadcast(_message(event, value))
-
-    def preview(self, frame: Frame) -> None:
-        pass
+    def report(self, name: str, value) -> None:
+        self._reports[name] = value
 
     async def ask(self, request: ApprovalRequest, timeout: float) -> bool | None:
-        detection_id = str(uuid.uuid4())
-        self._crops[detection_id] = request.crop
-        self._answer = asyncio.get_running_loop().create_future()
-        self._pending = {
-            "detection_id": detection_id,
-            "class_id": self._class_ids.get(request.label, -1),
-            "class_name": request.label,
-            "latitude": request.position.lat,
-            "longitude": request.position.lon,
-            "altitude": request.position.alt,
-            "confidence": request.confidence,
-            "drone_latitude": request.drone_position.lat,
-            "drone_longitude": request.drone_position.lon,
-            "timeout_sec": timeout,
-            "image_url": f"/frame/{detection_id}",
-        }
-        self._pending_since = time.monotonic()
-        log.debug("awaiting approval %s: %s at %.6f, %.6f (%.0f s)", detection_id, request.label,
-                  request.position.lat, request.position.lon, timeout)
-        self._broadcast({"type": "pending", "pending": self._pending_for_send()})
+        answer = asyncio.get_running_loop().create_future()
+        self._question = _Question(request, timeout, answer)
         try:
-            await asyncio.wait({self._answer}, timeout=timeout or None)
-            return self._answer.result() if self._answer.done() else None
+            await asyncio.wait({answer}, timeout=timeout or None)
+            return answer.result() if answer.done() else None
         finally:
-            self._answer = self._pending = None
-            self._broadcast({"type": "pending", "pending": None})
+            self._question = None
 
     def signal(self, name: str) -> asyncio.Event:
         return self._signals.setdefault(name, asyncio.Event())
 
-    def _pending_for_send(self) -> dict | None:
-        if self._pending is None:
-            return None
-        return {**self._pending, "age_sec": time.monotonic() - self._pending_since}
-
-    def _snapshot(self) -> dict:
+    def _state(self) -> dict:
+        """Returns everything the page shows: what the mission reported, the drone, the question, and which
+        buttons are pressed.
+        """
         return {
-            "type": "snapshot",
-            "pending": self._pending_for_send(),
-            "mission_state": self._state.get("mission_state"),
-            "drone_fix": self._state.get("drone_fix"),
-            "path_progress": self._state.get("path_progress"),
-            "confirm_window": self._state.get("confirm_window"),
-            "sahi_progress": None,
+            **self._reports,
+            "drone": asdict(self._drone.position()),
+            "question": self._question.describe() if self._question is not None else None,
+            "pressed": [name for name, signal in self._signals.items() if signal.is_set()],
         }
 
-    def _broadcast(self, payload: dict) -> None:
-        if not self._clients:
+    def _on_message(self, message: dict) -> None:
+        """Sets the signal of the button the operator pressed, or passes on their answer."""
+        if message["type"] == "press":
+            log.debug("operator pressed %s", message["button"])
+            self.signal(message["button"]).set()
+        else:
+            self._on_answer(message["question"], message["approved"])
+
+    def _on_answer(self, question_id: str, approved: bool) -> None:
+        """Answers the question being asked, unless the operator was answering an older one."""
+        if self._question is None or self._question.id != question_id:
+            log.debug("ignoring an answer to a question that's no longer being asked")
             return
-        text = json.dumps(payload)
-        for ws in list(self._clients):
-            asyncio.create_task(self._send(ws, text))
-
-    async def _send(self, ws: web.WebSocketResponse, text: str) -> None:
-        try:
-            await ws.send_str(text)
-        except (ConnectionResetError, RuntimeError):
-            self._clients.discard(ws)
-
-    async def _send_fixes(self) -> None:
-        while True:
-            p = self._drone.position()
-            self.report("drone_fix", {"latitude": p.lat, "longitude": p.lon})
-            await asyncio.sleep(self._fix_interval)
-
-    def _on_decision(self, data: dict) -> dict:
-        """Answers the question being asked, unless the decision is about an older one or comes twice."""
-        detection_id, approved = data["detection_id"], data["approved"]
-        accepted = (self._pending is not None and self._pending["detection_id"] == detection_id
-                    and not self._answer.done())
-        if accepted:
-            message = "approved" if approved else "rejected"
-            log.debug("operator %s %s", message, detection_id)
-            self._answer.set_result(approved)
-        else:
-            message = "that detection is no longer waiting for a decision"
-        return {"type": "decision_ack", "detection_id": detection_id, "accepted": accepted, "message": message}
-
-    def _on_request(self, name: str) -> dict:
-        """Sets the signal of the button that was pressed, unless it's End laps outside the laps."""
-        accepted = name != "end_laps" or self._state.get("mission_state") == "lap"
-        if accepted:
-            message = f"{name.replace('_', ' ')} requested"
-            log.debug("operator %s", message)
-            self.signal(name).set()
-        else:
-            message = "End laps is only available during laps"
-        return {"type": f"{name}_ack", "accepted": accepted, "message": message}
+        log.debug("operator %s the %s", "approved" if approved else "rejected", self._question.request.label)
+        self._question.answer.set_result(approved)
+        self._question = None
 
     def _build_app(self) -> web.Application:
         app = web.Application()
         app.router.add_get("/ws", self._ws_handler)
-        app.router.add_get("/frame/{detection_id}", self._frame_handler)
-        app.router.add_get("/healthz", self._health_handler)
+        app.router.add_get("/camera.jpg", self._camera_handler)
+        app.router.add_get("/crop/{id}.jpg", self._crop_handler)
         if (self._dist / "index.html").is_file():
             app.router.add_get("/", self._index_handler)
             app.router.add_static("/", self._dist)
@@ -203,44 +160,30 @@ class BvGcs(Gcs):
         return app
 
     async def _ws_handler(self, request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse(heartbeat=20)
-        await ws.prepare(request)
-        self._clients.add(ws)
-        log.debug("dashboard connected from %s (%d total)", request.remote, len(self._clients))
-        try:
-            await ws.send_str(json.dumps(self._snapshot()))
-            async for msg in ws:
-                if msg.type != WSMsgType.TEXT:
-                    continue
-                data = json.loads(msg.data)
-                kind = data["type"]
-                if kind == "decision":
-                    reply = self._on_decision(data)
-                elif kind == "preview":
-                    reply = {"type": "preview_state", "enabled": False}
-                else:
-                    reply = self._on_request(kind)
-                await ws.send_str(json.dumps(reply))
-        finally:
-            self._clients.discard(ws)
-            log.debug("dashboard disconnected (%d left)", len(self._clients))
-        return ws
+        """Sends one page the state until it leaves, straight away after anything the operator does on it."""
+        page = web.WebSocketResponse(heartbeat=20)
+        await page.prepare(request)
+        log.debug("dashboard opened on %s", request.remote)
+        while not page.closed:
+            await page.send_json(self._state())
+            with contextlib.suppress(asyncio.TimeoutError):
+                message = await page.receive(timeout=_STATE_PERIOD_S)
+                if message.type == WSMsgType.TEXT:
+                    self._on_message(message.json())
+        log.debug("dashboard closed on %s", request.remote)
+        return page
 
-    async def _frame_handler(self, request: web.Request) -> web.Response:
-        crop = self._crops.get(request.match_info["detection_id"])
-        if crop is None:
-            raise web.HTTPNotFound(text="no picture of that detection")
-        return web.Response(body=crop, content_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
+    async def _camera_handler(self, _request: web.Request) -> web.Response:
+        frame = await self._camera.next(timeout=_FRAME_TIMEOUT_S)
+        if frame is None:
+            raise web.HTTPServiceUnavailable(text="no picture from the camera")
+        jpeg = await asyncio.to_thread(_shrink, frame.image, self._video_width, self._video_quality)
+        return web.Response(body=jpeg, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
-    async def _health_handler(self, request: web.Request) -> web.Response:
-        return web.json_response({
-            "base_url": f"{request.scheme}://{request.host}",
-            "clients": len(self._clients),
-            "video_clients": 0,
-            "pending": self._pending_for_send(),
-            "mission_state": self._state.get("mission_state"),
-            "frontend": str(self._dist) if (self._dist / "index.html").is_file() else "not built",
-        })
+    async def _crop_handler(self, request: web.Request) -> web.Response:
+        if self._question is None or self._question.id != request.match_info["id"]:
+            raise web.HTTPNotFound(text="that question is no longer being asked")
+        return web.Response(body=self._question.request.crop, content_type="image/jpeg")
 
     async def _index_handler(self, _request: web.Request) -> web.FileResponse:
         return web.FileResponse(self._dist / "index.html", headers={"Cache-Control": "no-cache"})
@@ -249,8 +192,9 @@ class BvGcs(Gcs):
         return web.Response(text=f"bv_gcs frontend not found at {self._dist}; build it with npm run build in bv_gcs/web.\n")
 
 
-def _message(event: str, value) -> dict:
-    key = _PAYLOAD_KEYS.get(event, "data")
-    if key is None:
-        return {"type": event, **value}
-    return {"type": event, key: value}
+def _shrink(image: np.ndarray, width: int, quality: int) -> bytes:
+    """Returns an image as a JPEG of the given quality, no wider than the given width."""
+    scale = min(1.0, width / image.shape[1])
+    small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return jpeg.tobytes()

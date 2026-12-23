@@ -38,8 +38,8 @@ cargo run -- forest
 
 ### bv_gcs
 
-The operator's dashboard. See [bv_gcs's README](https://github.com/BuckeyeVertical/bv_gcs),
-then build its frontend once:
+The page the operator watches the flight and approves targets on. The mission serves it. Build it
+once, and again whenever `bv_gcs` changes:
 
 ```bash
 cd bv_gcs/web

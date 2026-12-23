@@ -26,11 +26,11 @@ class ConfirmationWindow:
     Pass only sightings still worth confirming; the window doesn't know which targets are handled.
     """
 
-    def __init__(self, class_ids: dict[str, int], hits: int, frames: int, radius_m: float):
+    def __init__(self, labels: Collection[str], hits: int, frames: int, radius_m: float):
         """Sets up a window that confirms the given target labels."""
         if not 1 <= hits <= frames:
             raise ValueError("hits must be between 1 and frames")
-        self._class_ids = dict(class_ids)
+        self._labels = labels
         self._hits = hits
         self._radius_m = radius_m
         self._frames: deque[list[Sighting]] = deque(maxlen=frames)
@@ -44,7 +44,7 @@ class ConfirmationWindow:
         """
         self._frames.append(sightings)
         groups = [self._group_around(sighting) for frame in self._frames for sighting in frame
-                  if sighting.label in self._class_ids]
+                  if sighting.label in self._labels]
         confirmed: list[tuple[Sighting, list[Sighting]]] = []
         for group in sorted(groups, key=len, reverse=True):
             target = Sighting(group[0].label, _centroid([s.position for s in group]))
@@ -73,7 +73,7 @@ class ConfirmationWindow:
     def describe(self) -> str:
         """Returns one short line showing which of the recent frames saw each label, oldest first."""
         return "  ".join(f"{label} " + "".join("x" if hit else "." for hit in self._hits_of(label))
-                         for label in self._class_ids)
+                         for label in self._labels)
 
     def summary(self, found: Collection[str] = ()) -> dict:
         """Returns the window's current state for the dashboard, marking the labels already found."""
@@ -82,8 +82,8 @@ class ConfirmationWindow:
             "window": self._frames.maxlen,
             "frames": len(self._frames),
             "classes": [
-                {"class_id": class_id, "name": label, "confirmed": label in found, "hits": self._hits_of(label)}
-                for label, class_id in self._class_ids.items()
+                {"name": label, "confirmed": label in found, "hits": self._hits_of(label)}
+                for label in self._labels
             ],
         }
 

@@ -23,17 +23,13 @@ class RecordingGcs(NullGcs):
     def __init__(self):
         super().__init__()
         self.reports = []
-        self.previews = []
         self.requests = []
         self.answer = None
         self.changed = asyncio.Event()
 
-    def report(self, event, data):
-        self.reports.append((event, data.copy()))
+    def report(self, name, value):
+        self.reports.append((name, value))
         self.changed.set()
-
-    def preview(self, frame):
-        self.previews.append(frame)
 
     async def ask(self, request, timeout):
         self.requests.append((request, timeout))
@@ -41,7 +37,7 @@ class RecordingGcs(NullGcs):
 
     @property
     def progress(self):
-        return [data for event, data in self.reports if event == "path_progress"]
+        return [value for name, value in self.reports if name == "path_progress"]
 
     async def wait_reached(self, reached):
         async def until_reached():
@@ -57,6 +53,7 @@ class RecordingDrone(FakeDrone):
         super().__init__(home, speedup=1000, battery_drain_per_s=0)
         self.takeoffs = []
         self.holds = 0
+        self.held_at = []
         self.reached = []
         self.flight_tasks = []
         self.gotos = []
@@ -69,6 +66,7 @@ class RecordingDrone(FakeDrone):
     async def hold(self):
         self.holds += 1
         await super().hold()
+        self.held_at.append(self.position())
 
     async def goto(self, point, speed=None, tolerance=1.0):
         self.gotos.append((point, speed, tolerance))

@@ -52,14 +52,14 @@ async def test_approved_target_is_delivered_then_scan_carries_on_from_where_it_s
     assert distance_m(request.position, on_first_row) < 2.0
     assert request.crop.startswith(b"\xff\xd8")
     assert slow_drone.holds == 2
-    assert ("mission_state", {"state": "localize"}) in gcs.reports
-    assert ("mission_state", {"state": "deliver"}) in gcs.reports
+    assert ("mission_state", "localize") in gcs.reports
+    assert ("mission_state", "deliver") in gcs.reports
 
     drop, back = slow_drone.gotos[1:3]
     assert drop[1:] == (suas2026.DELIVER_SPEED, suas2026.DELIVER_TOLERANCE)
     assert distance_m(drop[0], request.position) < 0.01 and drop[0].alt == suas2026.SCAN_ALT
     assert back[1] == suas2026.TRANSIT_SPEED
-    assert distance_m(back[0], request.drone_position) < 0.5
+    assert distance_m(back[0], slow_drone.held_at[0]) < 0.5
     assert [action for _, action, _ in mission.payload.log] == ["release"]
     assert mission.payload.log[0][2] == "bottle"
 
@@ -89,8 +89,7 @@ async def test_rejected_spot_is_saved_and_the_scan_carries_on_from_where_it_held
     assert len(saved.rejected) == 2
     assert all(distance_m(r.position, on_first_row) < 2.0 for r in saved.rejected)
     assert saved.scan_route == []
-    request, _ = gcs.requests[0]
-    assert distance_m(slow_drone.gotos[1][0], request.drone_position) < 0.5
+    assert distance_m(slow_drone.gotos[1][0], slow_drone.held_at[0]) < 0.5
 
 
 async def test_target_lost_after_holding_carries_on_from_where_it_held_without_asking(

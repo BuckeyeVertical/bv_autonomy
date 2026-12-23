@@ -27,7 +27,7 @@ async def test_return_home_during_laps_skips_the_rest_and_lands(make_mission, dr
     assert 0 < len(drone.reached) < len(laps)
     assert saved.returning
     assert saved.scan_route
-    assert gcs.reports[-1] == ("mission_state", {"state": "return"})
+    assert gcs.reports[-1] == ("mission_state", "return")
     assert not drone.in_air()
 
 
@@ -63,7 +63,7 @@ async def test_return_home_during_a_drop_stops_it(make_mission, drone, gcs, site
     mission = make_mission(state)
     mission.payload._action_s = 5.0
     task = asyncio.create_task(mission.start())
-    await wait_for(lambda: ("mission_state", {"state": "deliver"}) in gcs.reports and drone.holds)
+    await wait_for(lambda: ("mission_state", "deliver") in gcs.reports and drone.holds)
     gcs.signal("return_home").set()
     await asyncio.wait_for(task, 2)
     assert mission.payload.log == []

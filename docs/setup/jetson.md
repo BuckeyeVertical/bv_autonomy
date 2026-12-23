@@ -54,4 +54,4 @@ ssh jetson mkdir -p BuckeyeVertical/bv_gcs/web
 scp -r bv_gcs/web/dist jetson:~/BuckeyeVertical/bv_gcs/web/
 ```
 
-Build the dashboard on the laptop first (see the README).
+Build the dashboard on the laptop first (see the README), and copy it again whenever it's rebuilt.

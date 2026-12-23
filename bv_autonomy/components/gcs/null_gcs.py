@@ -3,7 +3,7 @@
 import asyncio
 
 from bv_autonomy.components.gcs.base import Gcs
-from bv_autonomy.types import ApprovalRequest, Frame
+from bv_autonomy.types import ApprovalRequest
 
 
 class NullGcs(Gcs):
@@ -16,10 +16,7 @@ class NullGcs(Gcs):
     async def stop(self) -> None:
         pass
 
-    def report(self, event: str, data: dict) -> None:
-        pass
-
-    def preview(self, frame: Frame) -> None:
+    def report(self, name: str, value) -> None:
         pass
 
     async def ask(self, request: ApprovalRequest, timeout: float) -> bool | None:

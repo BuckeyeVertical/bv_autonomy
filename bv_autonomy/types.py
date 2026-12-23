@@ -66,7 +66,6 @@ class ApprovalRequest:
     position: Waypoint
     confidence: float
     crop: bytes
-    drone_position: Waypoint
     hits: int = 1
 
 

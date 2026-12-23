@@ -35,7 +35,7 @@ SCAN_SPEED = 3.0
 DELIVER_SPEED = 3.0
 RETURN_SPEED = 10.0
 
-CLASS_IDS = {"person": 0, "tent": 1}
+TARGET_LABELS = ("person", "tent")
 PAYLOAD_SLOTS = {"person": "bottle", "tent": "beacon"}
 DETECTION_THRESHOLDS = {"person": 0.5, "tent": 0.7}
 
@@ -119,8 +119,8 @@ class Suas2026(Mission):
         self.detector = LtdetrDetector(thresholds=DETECTION_THRESHOLDS)
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2026_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
-        self.gcs = BvGcs(drone=self.drone, class_ids=CLASS_IDS)
-        self.window = ConfirmationWindow(CLASS_IDS, CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
+        self.gcs = BvGcs(self.drone, self.camera)
+        self.window = ConfirmationWindow(TARGET_LABELS, CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
 
     async def run(self):
         async def fly():
@@ -141,7 +141,7 @@ class Suas2026(Mission):
 
     async def on_abort(self):
         """Holds the drone where it is so the mission can resume, unless the safety pilot is flying it."""
-        self.gcs.report("mission_state", {"state": "aborted"})
+        self.gcs.report("mission_state", "aborted")
         if self.drone.pilot_in_control():
             log.warning("leaving the drone to the safety pilot")
         elif self.drone.in_air():
@@ -187,7 +187,7 @@ class Suas2026(Mission):
         """Arms and takes off to the given altitude."""
         if self.drone.in_air():
             return
-        self.gcs.report("mission_state", {"state": "takeoff"})
+        self.gcs.report("mission_state", "takeoff")
         log.info("taking off to %.1f m", alt)
         await self.drone.arm()
         await self.drone.takeoff(alt)
@@ -196,7 +196,7 @@ class Suas2026(Mission):
         """Flies the lap route, stopping early if the operator ends laps."""
         if not route:
             return
-        self.gcs.report("mission_state", {"state": "lap"})
+        self.gcs.report("mission_state", "lap")
         log.info("flying laps, %d points", len(route))
         end_laps = self.gcs.signal("end_laps")
         end_laps.clear()
@@ -231,7 +231,7 @@ class Suas2026(Mission):
     async def scan_rows(self, route: WaypointSequence, transit_speed: float, speed: float,
                         tolerance: float) -> Sighting | None:
         """Flies the scan rows while watching the camera, and returns a target if one is found."""
-        self.gcs.report("mission_state", {"state": "scan"})
+        self.gcs.report("mission_state", "scan")
         log.info("scanning, %d points left", len(route))
         await self.drone.goto(route[0], transit_speed, tolerance)
 
@@ -249,7 +249,7 @@ class Suas2026(Mission):
         return target
 
     async def watch(self) -> Sighting:
-        """Sends each camera frame to the dashboard and the map, and returns the first target confirmed."""
+        """Adds each camera frame to the map, and returns the first target confirmed."""
         self.window.clear()
         camera_lost = False
         ignoring = set()
@@ -263,7 +263,6 @@ class Suas2026(Mission):
             if camera_lost:
                 log.info("camera frames are back")
                 camera_lost = False
-            self.gcs.preview(frame)
             self.stitcher.add(frame)
             if self.stitcher.progress() != self.state.stitching:
                 self.state.stitching = self.stitcher.progress()
@@ -301,7 +300,7 @@ class Suas2026(Mission):
 
     async def check_target(self, target: Sighting):
         """Stops over a target, finds it again, and asks the operator whether it's real."""
-        self.gcs.report("mission_state", {"state": "localize"})
+        self.gcs.report("mission_state", "localize")
         log.info("holding to look at the %s again", target.label)
         await self.drone.hold()
         self.continue_scan_from_here()
@@ -312,8 +311,7 @@ class Suas2026(Mission):
         detection, position = found
         log.info("found the %s again (%.2f) at %.6f, %.6f, %.1f m from where it was confirmed", target.label,
                  detection.confidence, position.lat, position.lon, distance_m(position, target.position))
-        request = ApprovalRequest(target.label, position, detection.confidence, annotated_crop(detection),
-                                  self.drone.position())
+        request = ApprovalRequest(target.label, position, detection.confidence, annotated_crop(detection))
         log.info("asking the operator about the %s, %.0f s to answer", target.label, APPROVAL_TIMEOUT_S)
         answer = await self.gcs.ask(request, APPROVAL_TIMEOUT_S)
         if answer is False:
@@ -336,7 +334,7 @@ class Suas2026(Mission):
     async def deliver_approved(self):
         """Delivers a payload to each approved target."""
         for target in list(self.state.targets):
-            self.gcs.report("mission_state", {"state": "deliver"})
+            self.gcs.report("mission_state", "deliver")
             slot = PAYLOAD_SLOTS[target.label]
             log.info("flying to the %s to drop the %s", target.label, slot)
             above = Waypoint(target.position.lat, target.position.lon, SCAN_ALT)
@@ -354,7 +352,7 @@ class Suas2026(Mission):
         """Flies back to the home position and lands there, building the map from the scan on the way."""
         self.state.returning = True
         self.state.save()
-        self.gcs.report("mission_state", {"state": "return"})
+        self.gcs.report("mission_state", "return")
         log.info("returning home and building the map")
         await self.detector.stop()
         await self.camera.stop()

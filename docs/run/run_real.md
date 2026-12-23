@@ -51,7 +51,8 @@ On the Jetson:
 Once the preflight checks pass, it asks `Start the mission? [y/N]`. Type `y` to arm and take off;
 anything else exits without arming.
 
-Open the dashboard at `http://<jetson-ip>:8765` to follow the flight and approve targets.
+Open the dashboard at `http://<jetson-ip>:8765` to follow the flight and approve targets. Its video uses
+up to about 5 Mbit/s of the radio while it's on.
 
 ## SUAS 2027
 
@@ -72,7 +73,8 @@ sudo apt install python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gst
 uv pip install -e ".[link]"
 ```
 
-Then check the video and the radio with the hardware tests, adding `--offboard` to them too.
+Then check the video and the radio with the hardware tests, adding `--offboard` to them too. The dashboard is
+on that computer as well, at http://localhost:8765.
 
 Those commands are for a Jetson set up with the script. On another computer, install GStreamer, run
 `uv pip install pygobject`, and pass `LinkCamera` the `SOFTWARE_DECODER` in the aircraft's platform.

@@ -57,7 +57,7 @@ async def test_cancel_and_resume_in_air_has_no_repeats_or_gaps(make_mission, dro
         await task
     assert drone.holds == 1
     assert drone._target is None
-    assert gcs.reports[-1] == ("mission_state", {"state": "aborted"})
+    assert gcs.reports[-1] == ("mission_state", "aborted")
     saved = MissionState.load()
     assert saved.lap_route == laps[len(drone.reached):]
     assert saved.scan_route == scan
@@ -145,7 +145,7 @@ async def test_error_mid_lap_holds_reports_abort_and_reraises(make_mission, dron
         await mission.start()
     assert raised.value is error
     assert drone.holds == 1
-    assert gcs.reports[-1] == ("mission_state", {"state": "aborted"})
+    assert gcs.reports[-1] == ("mission_state", "aborted")
     assert MissionState.load().lap_route == MissionState.new(mission.site, BEVY_INTRINSICS).lap_route[1:]
 
 
@@ -169,7 +169,7 @@ async def test_ground_failure_does_not_hold_and_reraises(make_mission, drone, gc
         await mission.start()
     assert raised.value is error
     assert drone.holds == 0
-    assert gcs.reports[-1] == ("mission_state", {"state": "aborted"})
+    assert gcs.reports[-1] == ("mission_state", "aborted")
 
 
 @pytest.mark.parametrize("air,armed,battery,message", [
@@ -260,7 +260,7 @@ async def test_main_saves_selected_state_before_connect(site, drone, monkeypatch
 async def test_mission_ends_by_returning_home_and_landing(make_mission, drone, gcs):
     mission = make_mission()
     await asyncio.wait_for(mission.start(), 2)
-    assert gcs.reports[-1] == ("mission_state", {"state": "return"})
+    assert gcs.reports[-1] == ("mission_state", "return")
     assert not drone.in_air()
     assert not drone.is_armed()
     home = drone.home()
@@ -412,4 +412,4 @@ async def test_a_pilot_takeover_stops_the_mission_without_commanding_the_drone(m
         await asyncio.wait_for(task, 2)
     assert drone.holds == 0
     assert drone.in_air()
-    assert gcs.reports[-1] == ("mission_state", {"state": "aborted"})
+    assert gcs.reports[-1] == ("mission_state", "aborted")

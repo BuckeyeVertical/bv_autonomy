@@ -18,7 +18,7 @@ def labels(confirmed: list[tuple[Sighting, list[Sighting]]]) -> list[str]:
 
 @pytest.fixture
 def window():
-    return ConfirmationWindow({"person": 0, "tent": 1}, hits=2, frames=5, radius_m=11.0)
+    return ConfirmationWindow(["person", "tent"], hits=2, frames=5, radius_m=11.0)
 
 
 def test_two_hits_in_window_confirm_at_centroid_even_with_gaps(window):
@@ -70,8 +70,8 @@ def test_summary_matches_dashboard_format(window):
     assert window.summary({"tent"}) == {
         "required": 2, "window": 5, "frames": 2,
         "classes": [
-            {"class_id": 0, "name": "person", "confirmed": False, "hits": [True, False]},
-            {"class_id": 1, "name": "tent", "confirmed": True, "hits": [False, False]},
+            {"name": "person", "confirmed": False, "hits": [True, False]},
+            {"name": "tent", "confirmed": True, "hits": [False, False]},
         ],
     }
 
@@ -79,7 +79,7 @@ def test_summary_matches_dashboard_format(window):
 @pytest.mark.parametrize("hits,frames", [(0, 5), (6, 5)])
 def test_impossible_rule_rejected(hits, frames):
     with pytest.raises(ValueError, match="hits"):
-        ConfirmationWindow({"person": 0}, hits, frames, 11.0)
+        ConfirmationWindow(["person"], hits, frames, 11.0)
 
 
 def test_describe_shows_which_recent_frames_saw_each_label(window):
@@ -93,7 +93,7 @@ def test_describe_shows_which_recent_frames_saw_each_label(window):
 
 @pytest.fixture
 def three_of_five():
-    return ConfirmationWindow({"person": 0}, hits=3, frames=5, radius_m=11.0)
+    return ConfirmationWindow(["person"], hits=3, frames=5, radius_m=11.0)
 
 
 def people(*meters_north: float) -> list[Sighting]:
