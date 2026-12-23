@@ -299,8 +299,6 @@ class Suas2026(Mission):
             wanted_now = []
             for detection in await self.detector.detect(frame):
                 position = self.localizer.locate(detection)
-                if position is None:
-                    continue
                 sighting = Sighting(detection.label, position)
                 if wanted(sighting, found, self.state.rejected, CONFIRM_RADIUS_M):
                     log.debug("saw a %s (%.2f) at %.6f, %.6f", detection.label, detection.confidence,
@@ -403,9 +401,8 @@ class Suas2026(Mission):
         for _ in range(LOCATE_TRIES):
             frame = await self.camera.latest(timeout=1.0)
             if frame is not None:
-                matches = [(d, p) for d in await self.detector.detect(frame)
-                           if d.label == target.label and (p := self.localizer.locate(d)) is not None
-                           and distance_m(p, target.position) <= CONFIRM_RADIUS_M]
+                matches = [(d, p) for d in await self.detector.detect(frame) if d.label == target.label
+                           and distance_m(p := self.localizer.locate(d), target.position) <= CONFIRM_RADIUS_M]
                 if matches:
                     return min(matches, key=lambda match: distance_m(match[1], target.position))
             await asyncio.sleep(LOCATE_RETRY_S)

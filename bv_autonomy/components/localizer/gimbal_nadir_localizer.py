@@ -25,30 +25,19 @@ class GimbalNadirLocalizer(Localizer):
         """Sets up a localizer for a camera mounted at the given angles."""
         self._mount = Rotation.from_euler("xyz", mount_xyz)
 
-    def locate(self, detection: Detection) -> Waypoint | None:
+    def locate(self, detection: Detection) -> Waypoint:
         frame = detection.frame
         k = frame.intrinsics
-        height = frame.pose.position.alt
-        if height <= 0:
-            return None
-
         x1, y1, x2, y2 = detection.box
         center = np.array([[[(x1 + x2) / 2, (y1 + y2) / 2]]], dtype=np.float32)
         camera_matrix = np.array([[k.fx, 0, k.cx], [0, k.fy, k.cy], [0, 0, 1]], dtype=np.float64)
         u, v = cv2.undistortPoints(center, camera_matrix, np.asarray(k.dist, dtype=np.float64)).reshape(2)
 
-        ray_camera = np.array([u, v, 1.0])
-        ray_camera /= np.linalg.norm(ray_camera)
         yaw_enu = math.pi / 2 - frame.pose.yaw
-        east, north, up = (Rotation.from_euler("z", yaw_enu) * self._mount).apply(ray_camera)
-
-        if up >= 0:
-            return None
-        scale = height / -up
-        east, north = east * scale, north * scale
-
+        east, north, up = (Rotation.from_euler("z", yaw_enu) * self._mount).apply([u, v, 1.0])
         start = frame.pose.position
+        distance = math.hypot(east, north) * start.alt / -up
         azimuth = math.degrees(math.atan2(east, north))
-        end = Geodesic.WGS84.Direct(start.lat, start.lon, azimuth, math.hypot(east, north))
+        end = Geodesic.WGS84.Direct(start.lat, start.lon, azimuth, distance)
         return Waypoint(lat=end["lat2"], lon=end["lon2"], alt=0.0)
 

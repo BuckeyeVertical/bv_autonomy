@@ -48,17 +48,6 @@ def test_gimbal_ignores_drone_roll_and_pitch(localizer, frame):
     assert localizer.locate(target) == level
 
 
-@pytest.mark.parametrize("altitude", [0, -10])
-def test_nonpositive_height_has_no_ground_intersection(localizer, frame, altitude):
-    frame.pose.position.alt = altitude
-    assert localizer.locate(detection(frame)) is None
-
-
-def test_upward_ray_has_no_ground_intersection(frame):
-    localizer = GimbalNadirLocalizer(mount_xyz=(0, 0, 0))
-    assert localizer.locate(detection(frame)) is None
-
-
 def test_lens_distortion_is_removed_using_each_frames_calibration(localizer, frame):
     frame.intrinsics.fx, frame.intrinsics.fy = 120, 90
     frame.intrinsics.cx, frame.intrinsics.cy = 40, 60

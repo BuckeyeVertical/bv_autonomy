@@ -223,9 +223,7 @@ class MavsdkDrone(Drone):
     def heading(self) -> float:
         return self._attitude.yaw_deg % 360.0
 
-    def home(self) -> Waypoint | None:
-        if self._home is None:
-            return None
+    def home(self) -> Waypoint:
         return Waypoint(self._home.latitude_deg, self._home.longitude_deg, 0.0)
 
     def battery(self) -> float:

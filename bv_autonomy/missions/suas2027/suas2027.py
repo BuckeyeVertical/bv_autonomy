@@ -324,8 +324,9 @@ class Suas2027(Mission):
         """
         seen = []
         for detection in await self.detector.detect(frame):
-            if detection.label != HIKER or (position := self.localizer.locate(detection)) is None:
+            if detection.label != HIKER:
                 continue
+            position = self.localizer.locate(detection)
             asked = self.asked_near(position)
             if asked is None:
                 seen.append((Sighting(detection.label, position), detection))

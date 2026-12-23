@@ -98,8 +98,8 @@ class FakeDrone(Drone):
     async def return_home(self) -> None:
         if not self.in_air():
             return
-        cruise = max(self._position.alt, 1.0)
-        await self._fly_to(Waypoint(self._home.lat, self._home.lon, cruise), self._default_speed, 0.1)
+        above = Waypoint(self._home.lat, self._home.lon, self._position.alt)
+        await self._fly_to(above, self._default_speed, 0.1)
         await self.land()
 
     def pose(self) -> Pose:
@@ -112,7 +112,7 @@ class FakeDrone(Drone):
     def heading(self) -> float:
         return math.degrees(self._yaw) % 360.0
 
-    def home(self) -> Waypoint | None:
+    def home(self) -> Waypoint:
         return Waypoint(self._home.lat, self._home.lon, 0.0)
 
     def battery(self) -> float:

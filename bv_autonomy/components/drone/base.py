@@ -54,7 +54,6 @@ class Drone(ABC):
     async def return_home(self) -> None:
         """Flies back to the home position and lands there."""
 
-
     @abstractmethod
     def pose(self) -> Pose:
         """Returns the drone's latest known position and attitude."""
@@ -68,8 +67,8 @@ class Drone(ABC):
         """Returns the direction the drone faces, in degrees clockwise from north."""
 
     @abstractmethod
-    def home(self) -> Waypoint | None:
-        """Returns the home position, or None if it isn't known yet."""
+    def home(self) -> Waypoint:
+        """Returns the home position."""
 
     @abstractmethod
     def battery(self) -> float:
