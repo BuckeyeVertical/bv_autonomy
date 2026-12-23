@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -63,8 +64,9 @@ async def camera(drone, frame):
 
 
 @pytest_asyncio.fixture
-async def server(drone, camera, tmp_path):
-    server = BvGcs(drone, camera, host="127.0.0.1", port=0, web_dist=tmp_path, video_width=40)
+async def server(drone, camera, tmp_path, request):
+    max_video_fps = getattr(request, "param", None)
+    server = BvGcs(drone, camera, max_video_fps, host="127.0.0.1", port=0, web_dist=tmp_path, video_width=40)
     await server.start()
     yield server
     await server.stop()
@@ -202,6 +204,23 @@ async def test_video_of_a_small_picture_keeps_its_size(page, server):
     server._video_width = 400
     _, _, jpeg = await page.get("/camera.jpg")
     assert cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR).shape == (100, 100, 3)
+
+
+async def seconds_to_get(page, pictures):
+    started = time.monotonic()
+    for _ in range(pictures):
+        await page.get("/camera.jpg")
+    return time.monotonic() - started
+
+
+@pytest.mark.parametrize("server", [20], indirect=True)
+async def test_every_page_gets_video_no_faster_than_the_limit(new_page):
+    for took in await asyncio.gather(seconds_to_get(new_page(), 5), seconds_to_get(new_page(), 5)):
+        assert 4 / 20 <= took < 1
+
+
+async def test_without_a_limit_video_goes_as_fast_as_the_page_asks(page):
+    assert await seconds_to_get(page, 20) < 1
 
 
 async def test_video_never_takes_a_frame_from_the_mission(page, camera, monkeypatch):

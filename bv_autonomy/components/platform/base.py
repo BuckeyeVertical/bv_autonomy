@@ -11,6 +11,7 @@ log = logging.getLogger(__name__)
 
 ONBOARD_ADDRESS = "serial:///dev/ttyTHS1:921600"
 GROUND_ADDRESS = "udpin://0.0.0.0:14550"
+ONBOARD_VIDEO_FPS = 10
 
 
 async def stop_all(*stops: Callable[[], Awaitable[None]]) -> None:
@@ -29,13 +30,15 @@ async def stop_all(*stops: Callable[[], Awaitable[None]]) -> None:
 class Platform(ABC):
     """What a mission flies with: the parts that differ between the simulator and the aircraft.
 
-    Implementations set these in their constructor.
+    Implementations set these in their constructor. max_video_fps limits the dashboard's video, which shares the
+    radio when the computer is on board. None is no limit.
     """
 
     drone: Drone
     camera: Camera
     payload: Payload
     intrinsics: Intrinsics
+    max_video_fps: float | None = None
 
     async def start(self) -> None:
         """Connects the drone, then puts the payload at rest and starts the camera, which both need it."""

@@ -316,6 +316,14 @@ def test_the_map_is_written_under_the_missions_stitching_folder(site, drone):
     assert mission.stitcher._output_dir == paths.SUAS2026_OUTPUT / "stitching"
 
 
+def test_the_dashboards_video_keeps_to_the_platforms_limit(site, drone):
+    from bv_autonomy.missions.suas2026 import Suas2026
+
+    platform = FakePlatform(drone)
+    platform.max_video_fps = 4
+    assert Suas2026(site, MissionState.new(site, BEVY_INTRINSICS), platform).gcs._video_period == 1 / 4
+
+
 async def test_main_disconnects_even_when_the_mission_fails(site, drone, monkeypatch):
     from bv_autonomy.missions.suas2026 import __main__ as entry
 

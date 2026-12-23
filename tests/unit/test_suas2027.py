@@ -532,6 +532,12 @@ def test_the_dashboard_only_runs_with_the_gcs_on(drone, scan, use_gcs, expected)
     assert type(Suas2027(scan, FakePlatform(drone), FakeDetector([]), use_gcs).gcs) is expected
 
 
+def test_the_dashboards_video_keeps_to_the_platforms_limit(drone, scan):
+    platform = FakePlatform(drone)
+    platform.max_video_fps = 4
+    assert Suas2027(scan, platform, FakeDetector([])).gcs._video_period == 1 / 4
+
+
 async def test_with_the_gcs_off_the_whole_scan_is_flown_before_delivering(make_mission, drone, gcs, targets, scan):
     route = list(scan.scan_route)
     targets.append(Target("person", along(route, 0, 0.3)))

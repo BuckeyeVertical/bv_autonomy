@@ -73,13 +73,16 @@ class BvGcs(Gcs):
         self,
         drone: Drone,
         camera: Camera,
+        max_video_fps: float | None = None,
         host: str = "0.0.0.0",
         port: int = 8765,
         web_dist: str | Path = paths.GCS_WEB_DIST,
         video_width: int = 960,
         video_quality: int = 50,
     ):
-        """Sets up the server for a drone and its camera, with the width and JPEG quality to send video at."""
+        """Sets up the server for a drone and its camera, with the most pictures a second to send, or None for no
+        limit, and the width and JPEG quality to send them at.
+        """
         self._drone = drone
         self._camera = camera
         self._host = host
@@ -87,6 +90,8 @@ class BvGcs(Gcs):
         self._dist = Path(web_dist)
         self._video_width = video_width
         self._video_quality = video_quality
+        self._video_period = 1 / max_video_fps if max_video_fps else 0
+        self._video_due = 0.0
 
         self._runner: web.AppRunner | None = None
         self._reports: dict[str, object] = {}
@@ -174,6 +179,9 @@ class BvGcs(Gcs):
         return page
 
     async def _camera_handler(self, _request: web.Request) -> web.Response:
+        """Sends the camera's next frame, holding on first if the page is asking faster than the limit."""
+        await asyncio.sleep(self._video_due - time.monotonic())
+        self._video_due = time.monotonic() + self._video_period
         frame = await self._camera.next(timeout=_FRAME_TIMEOUT_S)
         if frame is None:
             raise web.HTTPServiceUnavailable(text="no picture from the camera")

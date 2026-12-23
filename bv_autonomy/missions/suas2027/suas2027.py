@@ -129,7 +129,7 @@ class Suas2027(Mission):
         self.detector = detector
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2027_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
-        self.gcs = BvGcs(self.drone, self.camera) if use_gcs else NullGcs()
+        self.gcs = BvGcs(self.drone, self.camera, platform.max_video_fps) if use_gcs else NullGcs()
         self.find_target = self.find_with_operator if use_gcs else self.find_alone
         self.window = ConfirmationWindow([HIKER], CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
         self.questions: asyncio.Queue[ApprovalRequest] = asyncio.Queue()

@@ -119,7 +119,7 @@ class Suas2026(Mission):
         self.detector = LtdetrDetector(thresholds=DETECTION_THRESHOLDS)
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2026_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
-        self.gcs = BvGcs(self.drone, self.camera)
+        self.gcs = BvGcs(self.drone, self.camera, platform.max_video_fps)
         self.window = ConfirmationWindow(TARGET_LABELS, CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
 
     async def run(self):

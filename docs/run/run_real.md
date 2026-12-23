@@ -74,7 +74,7 @@ uv pip install -e ".[link]"
 ```
 
 Then check the video and the radio with the hardware tests, adding `--offboard` to them too. The dashboard is
-on that computer as well, at http://localhost:8765.
+on that computer as well, at http://localhost:8765, and shows every picture the aircraft sends.
 
 Those commands are for a Jetson set up with the script. On another computer, install GStreamer, run
 `uv pip install pygobject`, and pass `LinkCamera` the `SOFTWARE_DECODER` in the aircraft's platform.
