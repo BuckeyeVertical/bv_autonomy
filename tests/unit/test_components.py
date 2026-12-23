@@ -103,6 +103,17 @@ async def test_fake_camera_produces_fresh_frames_and_stamps_pose(drone, frame):
         await camera.stop()
 
 
+async def test_watching_the_fake_camera_leaves_the_frame_for_the_mission(drone, frame):
+    camera = FakeCamera(drone, intrinsics=frame.intrinsics, fps=5)
+    watching = asyncio.create_task(camera.next(timeout=1))
+    await camera.start()
+    try:
+        watched = await watching
+        assert await camera.latest(timeout=0) is watched
+    finally:
+        await camera.stop()
+
+
 async def test_fake_camera_timeout_and_stop(frame, drone):
     camera = FakeCamera(drone, intrinsics=frame.intrinsics)
     assert await camera.latest(timeout=0.001) is None

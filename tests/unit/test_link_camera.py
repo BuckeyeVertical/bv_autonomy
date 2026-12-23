@@ -100,6 +100,14 @@ async def test_only_the_newest_frame_is_kept_and_it_is_returned_once(camera, rec
     assert await camera.latest(timeout=0.01) is None
 
 
+async def test_watching_the_next_frame_leaves_it_for_the_mission(camera, receivers):
+    watching = asyncio.create_task(camera.next(timeout=2))
+    await asyncio.sleep(0.01)
+    receivers[0].send(stamp(5))
+    assert (await watching).sequence == 5
+    assert (await camera.latest(timeout=0)).sequence == 5
+
+
 @pytest.mark.parametrize("unusable", [None, stamp(1, status=NO_POSITION), stamp(1, status=NO_ATTITUDE)])
 async def test_frames_without_a_position_or_attitude_are_skipped(camera, receivers, caplog, unusable):
     for _ in range(3):

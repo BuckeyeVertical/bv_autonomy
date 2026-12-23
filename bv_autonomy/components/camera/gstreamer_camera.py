@@ -64,6 +64,9 @@ class GstreamerCamera(Camera):
     async def latest(self, timeout: float | None = None) -> Frame | None:
         return await self._newest.take(timeout)
 
+    async def next(self, timeout: float | None = None) -> Frame | None:
+        return await self._newest.next(timeout)
+
     def _capture_forever(self) -> None:
         while not self._stopping.is_set():
             capture = cv2.VideoCapture(self._pipeline, cv2.CAP_GSTREAMER)

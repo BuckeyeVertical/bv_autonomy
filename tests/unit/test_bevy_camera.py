@@ -67,6 +67,20 @@ async def test_only_the_newest_frame_is_returned_with_the_pose_it_arrived_at(str
     writer.close.assert_called_once()
 
 
+async def test_watching_the_next_frame_leaves_it_for_the_mission(stream_camera):
+    camera, connections = stream_camera
+    reader = asyncio.StreamReader()
+    connections.put_nowait((reader, Mock()))
+    watching = asyncio.create_task(camera.next(timeout=2))
+    await asyncio.sleep(0.01)
+    header, jpeg = packet(3)
+    reader.feed_data(header + jpeg)
+    watched = await watching
+    assert watched.sequence == 3 and watched.image.shape == (12, 16, 3)
+    assert (await camera.latest(timeout=0)).sequence == 3
+    assert await camera.next(timeout=0.001) is None
+
+
 @pytest.mark.parametrize("cut", ["header", "image"])
 async def test_a_dropped_stream_is_closed_and_the_camera_reconnects(stream_camera, cut):
     camera, connections = stream_camera

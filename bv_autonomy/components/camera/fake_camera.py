@@ -43,6 +43,9 @@ class FakeCamera(Camera):
     async def latest(self, timeout: float | None = None) -> Frame | None:
         return await self._newest.take(timeout)
 
+    async def next(self, timeout: float | None = None) -> Frame | None:
+        return await self._newest.next(timeout)
+
     async def _produce(self) -> None:
         while True:
             pose = self._drone.pose()

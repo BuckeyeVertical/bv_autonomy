@@ -67,6 +67,9 @@ class LinkCamera(Camera):
                              f"{self._intrinsics.width}x{self._intrinsics.height}")
         return frame
 
+    async def next(self, timeout: float | None = None) -> Frame | None:
+        return await self._newest.next(timeout)
+
     def _receive_forever(self) -> None:
         for received in self._receiver.frames():
             self._loop.call_soon_threadsafe(self._on_frame, received)

@@ -22,6 +22,18 @@ async def test_taking_waits_for_the_next_item():
     assert await asyncio.wait_for(taking, 2) == 1
 
 
+async def test_anyone_can_wait_for_the_next_item_without_taking_it():
+    newest = Newest()
+    newest.put(1)
+    waiting = [asyncio.create_task(newest.next(timeout=2)) for _ in range(2)]
+    await asyncio.sleep(0.001)
+    assert not any(task.done() for task in waiting)
+    newest.put(2)
+    assert await asyncio.gather(*waiting) == [2, 2]
+    assert await newest.take(timeout=0) == 2
+    assert await newest.next(timeout=0.001) is None
+
+
 async def test_clearing_forgets_an_item_that_was_not_taken():
     newest = Newest()
     newest.put(1)

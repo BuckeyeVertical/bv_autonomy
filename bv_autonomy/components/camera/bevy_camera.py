@@ -61,18 +61,10 @@ class BevyCamera(Camera):
         self._newest.clear()
 
     async def latest(self, timeout: float | None = None) -> Frame | None:
-        newest = await self._newest.take(timeout)
-        if newest is None:
-            return None
-        jpeg, header, pose, received = newest
-        return BevyFrame(
-            image=await asyncio.to_thread(_decode, jpeg),
-            time=received,
-            pose=pose,
-            intrinsics=_intrinsics(header),
-            sequence=header["sequence"],
-            targets=[(target["label"], tuple(target["box"])) for target in header["targets"]],
-        )
+        return await _decode(await self._newest.take(timeout))
+
+    async def next(self, timeout: float | None = None) -> Frame | None:
+        return await _decode(await self._newest.next(timeout))
 
     async def _receive_forever(self) -> None:
         while True:
@@ -92,7 +84,22 @@ class BevyCamera(Camera):
             writer.close()
 
 
-def _decode(jpeg: bytes) -> np.ndarray:
+async def _decode(received: tuple | None) -> BevyFrame | None:
+    """Turns what was received from Bevy into a frame, or returns None if nothing was."""
+    if received is None:
+        return None
+    jpeg, header, pose, time_received = received
+    return BevyFrame(
+        image=await asyncio.to_thread(_decode_image, jpeg),
+        time=time_received,
+        pose=pose,
+        intrinsics=_intrinsics(header),
+        sequence=header["sequence"],
+        targets=[(target["label"], tuple(target["box"])) for target in header["targets"]],
+    )
+
+
+def _decode_image(jpeg: bytes) -> np.ndarray:
     import cv2
 
     return cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
