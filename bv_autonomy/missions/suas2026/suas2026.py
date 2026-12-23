@@ -15,7 +15,7 @@ from bv_autonomy.components.stitcher import OpencvStitcher
 from bv_autonomy.geo import distance_m
 from bv_autonomy.missions import base
 from bv_autonomy.missions.base import Mission
-from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting, wanted
+from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting
 from bv_autonomy.types import ApprovalRequest, Detection, Intrinsics, StitchProgress, Waypoint, WaypointSequence
 
 log = logging.getLogger(__name__)
@@ -300,7 +300,7 @@ class Suas2026(Mission):
             for detection in await self.detector.detect(frame):
                 position = self.localizer.locate(detection)
                 sighting = Sighting(detection.label, position)
-                if wanted(sighting, found, self.state.rejected, CONFIRM_RADIUS_M):
+                if self.wanted(sighting):
                     log.debug("saw a %s (%.2f) at %.6f, %.6f", detection.label, detection.confidence,
                               position.lat, position.lon)
                     wanted_now.append(sighting)
@@ -313,9 +313,18 @@ class Suas2026(Mission):
             if wanted_now:
                 log.debug("window %s", self.window.describe())
             if confirmed:
-                target = confirmed[0]
+                target, _ = confirmed[0]
                 log.info("confirmed the %s at %.6f, %.6f", target.label, target.position.lat, target.position.lon)
                 return target
+
+    def wanted(self, sighting: Sighting) -> bool:
+        """Returns whether a sighting could be a new target, meaning its label isn't found yet and it isn't near
+        a rejected spot.
+        """
+        if any(t.label == sighting.label for t in self.state.targets + self.state.delivered):
+            return False
+        return not any(r.label == sighting.label and distance_m(r.position, sighting.position) <= CONFIRM_RADIUS_M
+                       for r in self.state.rejected)
 
     async def check_target(self, target: Sighting):
         """Stops over a target, finds it again, and asks the operator whether it's real."""

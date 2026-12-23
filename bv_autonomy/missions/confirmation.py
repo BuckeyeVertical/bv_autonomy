@@ -1,16 +1,20 @@
 """Confirming targets over several frames, as bv_core's filtering node did."""
 
 from collections import deque
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from bv_autonomy.geo import distance_m
-from bv_autonomy.types import Waypoint
+from bv_autonomy.types import Detection, Waypoint
 
 
 @dataclass
 class Sighting:
+    """Something seen at a place on the ground, with the detection it came from while that's still needed."""
+
     label: str
     position: Waypoint
+    detection: Detection | None = None
 
 
 class ConfirmationWindow:
@@ -34,16 +38,18 @@ class ConfirmationWindow:
     def clear(self) -> None:
         self._frames.clear()
 
-    def add(self, sightings: list[Sighting]) -> list[Sighting]:
-        """Adds one frame's sightings and returns the targets now confirmed, each at the average of its hits."""
+    def add(self, sightings: list[Sighting]) -> list[tuple[Sighting, list[Sighting]]]:
+        """Adds one frame's sightings and returns the targets now confirmed, each at the average position of its
+        hits and followed by those hits, one from each frame that saw it.
+        """
         self._frames.append(sightings)
         groups = [self._group_around(sighting) for frame in self._frames for sighting in frame
                   if sighting.label in self._class_ids]
-        confirmed: list[Sighting] = []
+        confirmed: list[tuple[Sighting, list[Sighting]]] = []
         for group in sorted(groups, key=len, reverse=True):
             target = Sighting(group[0].label, _centroid([s.position for s in group]))
-            if len(group) >= self._hits and not any(self._same_place(target, c) for c in confirmed):
-                confirmed.append(target)
+            if len(group) >= self._hits and not any(self._same_place(target, other) for other, _ in confirmed):
+                confirmed.append((target, group))
         return confirmed
 
     def forget(self, target: Sighting) -> None:
@@ -66,31 +72,24 @@ class ConfirmationWindow:
 
     def describe(self) -> str:
         """Returns one short line showing which of the recent frames saw each label, oldest first."""
-        return "  ".join(f"{label} " + "".join("x" if any(s.label == label for s in frame) else "." for frame in self._frames)
+        return "  ".join(f"{label} " + "".join("x" if hit else "." for hit in self._hits_of(label))
                          for label in self._class_ids)
 
-    def summary(self, found: set[str]) -> dict:
-        """Returns the window's current state for the dashboard."""
+    def summary(self, found: Collection[str] = ()) -> dict:
+        """Returns the window's current state for the dashboard, marking the labels already found."""
         return {
             "required": self._hits,
             "window": self._frames.maxlen,
             "frames": len(self._frames),
             "classes": [
-                {"class_id": class_id, "name": label, "confirmed": label in found,
-                 "hits": [any(s.label == label for s in frame) for frame in self._frames]}
+                {"class_id": class_id, "name": label, "confirmed": label in found, "hits": self._hits_of(label)}
                 for label, class_id in self._class_ids.items()
             ],
         }
 
-
-def wanted(sighting: Sighting, targets: list[Sighting], rejected: list[Sighting], radius_m: float) -> bool:
-    """Returns whether a sighting could still be a new target, meaning its label isn't found yet and it isn't
-    near a rejected spot.
-    """
-    if any(t.label == sighting.label for t in targets):
-        return False
-    return not any(r.label == sighting.label and distance_m(r.position, sighting.position) <= radius_m
-                   for r in rejected)
+    def _hits_of(self, label: str) -> list[bool]:
+        """Returns whether each of the recent frames saw the label, oldest first."""
+        return [any(s.label == label for s in frame) for frame in self._frames]
 
 
 def _centroid(points: list[Waypoint]) -> Waypoint:

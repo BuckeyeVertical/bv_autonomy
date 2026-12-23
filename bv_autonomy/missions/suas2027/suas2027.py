@@ -2,7 +2,6 @@ import asyncio
 import base64
 import logging
 import time
-from collections import deque
 from dataclasses import dataclass, field
 
 from bv_autonomy import paths
@@ -17,9 +16,7 @@ from bv_autonomy.geo import distance_m
 from bv_autonomy.missions import base
 from bv_autonomy.missions.base import Mission, fly_until
 from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting
-from bv_autonomy.types import (
-    ApprovalRequest, Detection, Frame, Intrinsics, StitchProgress, Waypoint, WaypointSequence,
-)
+from bv_autonomy.types import ApprovalRequest, Frame, Intrinsics, StitchProgress, Waypoint, WaypointSequence
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +133,6 @@ class Suas2027(Mission):
         self.gcs = BvGcs(drone=self.drone, class_ids=CLASS_IDS) if use_gcs else NullGcs()
         self.find_target = self.find_with_operator if use_gcs else self.find_alone
         self.window = ConfirmationWindow(CLASS_IDS, CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
-        self.recent: deque[list[tuple[Sighting, Detection]]] = deque(maxlen=CONFIRM_FRAMES)
         self.questions: asyncio.Queue[ApprovalRequest] = asyncio.Queue()
         for request in state.unanswered:
             self.questions.put_nowait(request)
@@ -238,7 +234,7 @@ class Suas2027(Mission):
             log.info("laps done")
 
     async def scan(self, transit_speed: float, speed: float, tolerance: float):
-        """Scans the search area for a target, delivers to it, then finishes whatever is left of the scan for the map."""
+        """Scans the search area for a target, delivers to it, then finishes what's left of the scan for the map."""
         if self.state.target is None and self.state.delivered is None:
             await self.find_target(transit_speed, speed, tolerance)
         if self.state.target is not None:
@@ -300,7 +296,6 @@ class Suas2027(Mission):
     async def watch(self):
         """Adds each camera frame to the map, and looks for the hiker in it until the operator has deployed."""
         self.window.clear()
-        self.recent.clear()
         camera_lost = False
         while True:
             frame = await self.camera.latest(timeout=1.0)
@@ -329,16 +324,15 @@ class Suas2027(Mission):
             position = self.localizer.locate(detection)
             asked = self.asked_near(position)
             if asked is None:
-                seen.append((Sighting(detection.label, position), detection))
+                seen.append(Sighting(detection.label, position, detection))
             elif asked in self.state.unanswered:
                 self.refine(asked, position)
-        self.recent.append(seen)
-        confirmed = self.window.add([sighting for sighting, _ in seen])
-        self.gcs.report("confirm_window", self.window.summary(set()))
+        confirmed = self.window.add(seen)
+        self.gcs.report("confirm_window", self.window.summary())
         if seen:
             log.debug("window %s", self.window.describe())
-        for target in confirmed:
-            self.queue_question(target)
+        for target, sightings in confirmed:
+            self.queue_question(target, sightings)
             self.window.forget(target)
 
     def asked_near(self, position: Waypoint) -> ApprovalRequest | Sighting | None:
@@ -355,18 +349,16 @@ class Suas2027(Mission):
                                     old.lon + (position.lon - old.lon) / request.hits, old.alt)
         self.state.save()
 
-    def queue_question(self, confirmed: Sighting):
-        """Adds a confirmed target to the operator's queue, pictured by its most confident recent detection."""
-        hits = [detection for seen in self.recent for sighting, detection in seen
-                if distance_m(sighting.position, confirmed.position) <= CONFIRM_RADIUS_M]
-        detection = max(hits, key=lambda detection: detection.confidence)
-        request = ApprovalRequest(confirmed.label, confirmed.position, detection.confidence, annotated_crop(detection),
-                                  detection.frame.pose.position, len(hits))
+    def queue_question(self, target: Sighting, sightings: list[Sighting]):
+        """Adds a confirmed target to the operator's queue, pictured by the most confident of its sightings."""
+        clearest = max((s.detection for s in sightings), key=lambda detection: detection.confidence)
+        request = ApprovalRequest(target.label, target.position, clearest.confidence, annotated_crop(clearest),
+                                  clearest.frame.pose.position, len(sightings))
         self.state.unanswered.append(request)
         self.state.save()
         self.questions.put_nowait(request)
-        log.info("confirmed a %s at %.6f, %.6f, %d waiting", confirmed.label,
-                 confirmed.position.lat, confirmed.position.lon, len(self.state.unanswered))
+        log.info("confirmed a %s at %.6f, %.6f, %d waiting", target.label, target.position.lat,
+                 target.position.lon, len(self.state.unanswered))
 
     async def ask_operator(self):
         """Asks the operator about each queued target, oldest first, and returns once they deploy to one."""

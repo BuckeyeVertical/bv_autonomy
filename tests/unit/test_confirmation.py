@@ -1,7 +1,7 @@
 import pytest
 
 from bv_autonomy.geo import distance_m
-from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting, wanted
+from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting
 from bv_autonomy.types import Waypoint
 
 HERE = Waypoint(36.0, -96.0, 0.0)
@@ -12,8 +12,8 @@ def near(meters_north: float) -> Waypoint:
     return Waypoint(HERE.lat + meters_north * M, HERE.lon, 0.0)
 
 
-def labels(confirmed: list[Sighting]) -> list[str]:
-    return [target.label for target in confirmed]
+def labels(confirmed: list[tuple[Sighting, list[Sighting]]]) -> list[str]:
+    return [target.label for target, _ in confirmed]
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def test_two_hits_in_window_confirm_at_centroid_even_with_gaps(window):
     assert window.add([Sighting("person", near(0))]) == []
     assert window.add([]) == []
     assert window.add([]) == []
-    [confirmed] = window.add([Sighting("person", near(4))])
+    [(confirmed, _)] = window.add([Sighting("person", near(4))])
     assert confirmed.label == "person"
     assert confirmed.position.lat == pytest.approx(near(2).lat)
 
@@ -50,11 +50,18 @@ def test_labels_are_confirmed_separately(window):
     assert labels(window.add([Sighting("person", near(1))])) == ["person"]
 
 
+def test_a_target_comes_with_the_sightings_that_confirmed_it_one_from_each_frame(window):
+    first, beside, elsewhere, second = [Sighting("person", near(m)) for m in (0, 3, 100, 1)]
+    window.add([first, beside, elsewhere, Sighting("tent", near(0))])
+    [(_, sightings)] = window.add([second])
+    assert len(sightings) == 2 and sightings[0] is first and sightings[1] is second
+
+
 def test_clear_forgets_earlier_hits(window):
     window.add([Sighting("person", near(0))])
     window.clear()
     assert window.add([Sighting("person", near(0))]) == []
-    assert window.summary(set())["frames"] == 1
+    assert window.summary()["frames"] == 1
 
 
 def test_summary_matches_dashboard_format(window):
@@ -73,14 +80,6 @@ def test_summary_matches_dashboard_format(window):
 def test_impossible_rule_rejected(hits, frames):
     with pytest.raises(ValueError, match="hits"):
         ConfirmationWindow({"person": 0}, hits, frames, 11.0)
-
-
-def test_wanted_skips_approved_labels_and_rejected_spots():
-    rejected = [Sighting("person", HERE)]
-    assert not wanted(Sighting("person", near(5)), [], rejected, 11.0)
-    assert wanted(Sighting("person", near(30)), [], rejected, 11.0)
-    assert wanted(Sighting("tent", HERE), [], rejected, 11.0)
-    assert not wanted(Sighting("tent", HERE), [Sighting("tent", near(500))], rejected, 11.0)
 
 
 def test_describe_shows_which_recent_frames_saw_each_label(window):
@@ -106,7 +105,7 @@ def test_a_false_sighting_on_its_own_frame_does_not_hide_a_target(three_of_five,
     frames = [people(0)] * 3
     frames.insert(stray_frame, people(40))
     results = [three_of_five.add(frame) for frame in frames]
-    [confirmed] = next(result for result in results if result)
+    [(confirmed, _)] = next(result for result in results if result)
     assert distance_m(confirmed.position, near(0)) < 0.01
 
 
@@ -114,7 +113,7 @@ def test_a_false_sighting_on_its_own_frame_does_not_hide_a_target(three_of_five,
 def test_a_false_sighting_beside_a_target_does_not_hide_it(three_of_five, false_first):
     for stray in (40, 80):
         assert three_of_five.add(people(stray, 0) if false_first else people(0, stray)) == []
-    [confirmed] = three_of_five.add(people(120, 0) if false_first else people(0, 120))
+    [(confirmed, _)] = three_of_five.add(people(120, 0) if false_first else people(0, 120))
     assert distance_m(confirmed.position, near(0)) < 0.01
 
 
@@ -126,15 +125,15 @@ def test_targets_in_view_together_are_both_confirmed_whatever_their_order(three_
     three_of_five.add(people(0, 40))
     three_of_five.add(people(40, 0))
     confirmed = three_of_five.add(people(0, 40))
-    assert sorted(round(distance_m(target.position, near(0))) for target in confirmed) == [0, 40]
+    assert sorted(round(distance_m(target.position, near(0))) for target, _ in confirmed) == [0, 40]
 
 
 def test_forgetting_a_target_keeps_the_hits_of_another(three_of_five):
     three_of_five.add(people(0))
     three_of_five.add(people(0, 40))
-    [first] = three_of_five.add(people(0, 40))
+    [(first, _)] = three_of_five.add(people(0, 40))
     three_of_five.forget(first)
-    [second] = three_of_five.add(people(40))
+    [(second, _)] = three_of_five.add(people(40))
     assert distance_m(second.position, near(40)) < 0.01
 
 

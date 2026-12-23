@@ -135,3 +135,16 @@ async def test_a_delivered_label_is_not_looked_for_again(make_mission, slow_dron
     mission = make_mission(state)
     await fly(mission)
     assert gcs.requests == []
+
+
+def test_only_labels_not_found_yet_and_away_from_rejected_spots_are_wanted(make_mission, site):
+    here = site.laps[0]
+    beside, away = Waypoint(here.lat + 0.00005, here.lon, 0.0), Waypoint(here.lat + 0.0003, here.lon, 0.0)
+    state = scan_only(site)
+    state.rejected.append(Sighting("person", here))
+    mission = make_mission(state)
+    assert not mission.wanted(Sighting("person", beside))
+    assert mission.wanted(Sighting("person", away))
+    assert mission.wanted(Sighting("tent", here))
+    state.delivered.append(Sighting("tent", away))
+    assert not mission.wanted(Sighting("tent", here))
