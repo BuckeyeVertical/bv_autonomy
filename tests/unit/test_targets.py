@@ -115,16 +115,6 @@ async def test_target_lost_after_holding_carries_on_from_where_it_held_without_a
     assert MissionState.load().scan_route == []
 
 
-async def test_crop_failure_still_asks_without_an_image(make_mission, slow_drone, gcs, site, on_first_row, monkeypatch):
-    def broken_crop(detection):
-        raise RuntimeError("encoder broke")
-
-    monkeypatch.setattr(suas2026, "annotated_crop", broken_crop)
-    mission = make_mission(scan_only(site))
-    await fly(mission)
-    assert gcs.requests[0][0].crop == b""
-
-
 async def test_resume_delivers_an_approved_target_before_scanning(make_mission, drone, gcs, site):
     tent = Waypoint(site.laps[0].lat + 0.0003, site.laps[0].lon, 0.0)
     state = scan_only(site)

@@ -50,16 +50,12 @@ async def test_end_laps_refused_outside_laps(websocket, state):
     assert not gcs.signal("end_laps").is_set()
 
 
-async def test_end_laps_accepted_once_then_duplicate_refused(websocket):
+async def test_end_laps_accepted_during_laps(websocket):
     gcs, ws = websocket
     gcs.report("mission_state", {"state": "lap"})
     await ws.send_json({"type": "end_laps"})
     assert (await receive_type(ws, "end_laps_ack"))["accepted"] is True
     assert gcs.signal("end_laps").is_set()
-    await ws.send_json({"type": "end_laps"})
-    ack = await receive_type(ws, "end_laps_ack")
-    assert ack["accepted"] is False
-    assert "already" in ack["message"]
 
 
 @pytest.mark.parametrize("state", [None, "takeoff", "lap", "scan", "aborted"])
@@ -105,23 +101,21 @@ async def test_operator_decision_resolves_request_and_serves_crop(server, websoc
 
 async def test_approval_timeout_returns_none(server):
     gcs, _, _ = server
-    request = ApprovalRequest("tent", Waypoint(0, 0, 0), 0.8, b"", Waypoint(0, 0, 10))
+    request = ApprovalRequest("tent", Waypoint(0, 0, 0), 0.8, b"jpeg", Waypoint(0, 0, 10))
     assert await gcs.ask(request, timeout=0.01) is None
     assert gcs._pending is None
 
 
-async def test_stale_decision_refused(websocket):
-    _, ws = websocket
+@pytest.mark.parametrize("asking", [False, True])
+async def test_a_decision_about_an_older_question_is_refused(websocket, approval, asking):
+    gcs, ws = websocket
+    if asking:
+        task = asyncio.create_task(gcs.ask(approval, timeout=0))
+        await receive_type(ws, "pending")
     await ws.send_json({"type": "decision", "detection_id": "old", "approved": True})
-    ack = await receive_type(ws, "decision_ack")
-    assert ack["accepted"] is False
-
-
-async def test_invalid_json_does_not_break_websocket(websocket):
-    _, ws = websocket
-    await ws.send_str("{")
-    await ws.send_json({"type": "return_home"})
-    assert (await receive_type(ws, "return_home_ack"))["accepted"] is True
+    assert (await receive_type(ws, "decision_ack"))["accepted"] is False
+    if asking:
+        assert not task.done()
 
 
 async def test_missing_crop_returns_404(server):
@@ -140,7 +134,7 @@ async def test_health_reports_mission_state(server):
 
 async def test_null_gcs_never_approves_or_sets_signals():
     gcs = NullGcs()
-    request = ApprovalRequest("person", Waypoint(0, 0, 0), 0.9, b"", Waypoint(0, 0, 10))
+    request = ApprovalRequest("person", Waypoint(0, 0, 0), 0.9, b"jpeg", Waypoint(0, 0, 10))
     await gcs.start()
     assert await gcs.ask(request, timeout=10) is None
     assert gcs.signal("end_laps") is gcs.signal("end_laps")
@@ -151,23 +145,6 @@ async def test_null_gcs_never_approves_or_sets_signals():
 @pytest.fixture
 def approval():
     return ApprovalRequest("person", Waypoint(36, -96, 0), 0.9, b"jpeg", Waypoint(36, -96, 20))
-
-
-async def test_superseded_approval_cannot_answer_or_clear_new_request(websocket, approval):
-    gcs, ws = websocket
-    first = asyncio.create_task(gcs.ask(approval, timeout=0))
-    old = (await receive_type(ws, "pending"))["pending"]
-    second = asyncio.create_task(gcs.ask(approval, timeout=0))
-    current = (await receive_type(ws, "pending"))["pending"]
-    assert await asyncio.wait_for(first, 2) is None
-    assert current["detection_id"] != old["detection_id"]
-    assert not second.done()
-    await ws.send_json({"type": "decision", "detection_id": old["detection_id"], "approved": True})
-    assert (await receive_type(ws, "decision_ack"))["accepted"] is False
-    assert not second.done()
-    await ws.send_json({"type": "decision", "detection_id": current["detection_id"], "approved": False})
-    assert (await receive_type(ws, "decision_ack"))["accepted"] is True
-    assert await asyncio.wait_for(second, 2) is False
 
 
 async def test_cancelled_approval_clears_operator_pending_state(websocket, approval):
@@ -181,13 +158,10 @@ async def test_cancelled_approval_clears_operator_pending_state(websocket, appro
     assert gcs._answer is None
 
 
-async def test_stop_resolves_unbounded_approval_and_closes_connection(websocket, approval):
+async def test_stopping_closes_the_connection(websocket):
     gcs, ws = websocket
-    task = asyncio.create_task(gcs.ask(approval, timeout=0))
-    await receive_type(ws, "pending")
     await asyncio.wait_for(gcs.stop(), 2)
-    assert await asyncio.wait_for(task, 2) is None
-    assert gcs._pending is None
+
     async def until_closed():
         while not ws.closed:
             await ws.receive()
@@ -205,25 +179,6 @@ async def test_second_decision_in_same_event_loop_turn_is_refused(websocket, app
         assert gcs._on_decision(decision)["accepted"] is False
     finally:
         assert await asyncio.wait_for(task, 2) is True
-
-
-async def test_crop_cache_evicts_oldest_without_losing_newer_images(server, websocket, approval, monkeypatch):
-    gcs, client, url = server
-    _, ws = websocket
-    monkeypatch.setattr(gcs, "_frame_cache_size", 2)
-    image_urls = []
-    for _ in range(3):
-        task = asyncio.create_task(gcs.ask(approval, timeout=0))
-        image_urls.append((await receive_type(ws, "pending"))["pending"]["image_url"])
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await receive_type(ws, "pending")
-    for index, image_url in enumerate(image_urls):
-        async with client.get(url + image_url) as response:
-            assert response.status == (404 if index == 0 else 200)
-            if index:
-                assert await response.read() == approval.crop
 
 
 async def test_reports_reach_all_clients_with_protocol_payloads(server, websocket):

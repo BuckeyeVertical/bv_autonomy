@@ -22,22 +22,19 @@ def annotated_crop(detection: Detection, margin: float = 2.5, min_px: int = 320,
 
     scale = min(1.0, max_px / max(crop.shape[:2]))
     if scale < 1.0:
-        size = (max(1, round(crop.shape[1] * scale)), max(1, round(crop.shape[0] * scale)))
-        crop = cv2.resize(crop, size, interpolation=cv2.INTER_AREA)
+        crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         box = [v * scale for v in box]
     _annotate(crop, box, f"{detection.label} {detection.confidence:.2f}")
 
-    ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, quality])
-    if not ok:
-        raise RuntimeError("could not encode the crop")
+    _, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, quality])
     return jpeg.tobytes()
 
 
 def _window(box, width: int, height: int, margin: float, min_px: int) -> tuple[int, int, int, int]:
     """Returns the crop's edges around a box, kept inside the frame."""
     x1, y1, x2, y2 = box
-    w = min(max(max(x2 - x1, 1.0) * margin, min_px), width)
-    h = min(max(max(y2 - y1, 1.0) * margin, min_px), height)
+    w = min(max((x2 - x1) * margin, min_px), width)
+    h = min(max((y2 - y1) * margin, min_px), height)
     left = min(max((x1 + x2) / 2 - w / 2, 0.0), width - w)
     top = min(max((y1 + y2) / 2 - h / 2, 0.0), height - h)
     return round(left), round(top), round(left + w), round(top + h)

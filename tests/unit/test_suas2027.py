@@ -391,19 +391,6 @@ async def test_return_home_works_while_waiting_for_answers(make_mission, drone, 
     assert MissionState.load().delivered is None
 
 
-async def test_a_picture_that_fails_still_asks(make_mission, targets, operator, scan, monkeypatch):
-    def broken(detection):
-        raise RuntimeError("encoder broke")
-
-    monkeypatch.setattr("bv_autonomy.missions.suas2027.suas2027.annotated_crop", broken)
-    targets.append(Target("person", along(scan.scan_route, 0, 0.5)))
-    task = await start(make_mission(scan))
-    request, answer = await operator.next_question()
-    assert request.crop == b""
-    answer.set_result(False)
-    await asyncio.wait_for(task, 5)
-
-
 @pytest.mark.parametrize("stopped", [False, True])
 async def test_fly_until_says_whether_the_flight_was_cut_short(stopped):
     forever = asyncio.Event()

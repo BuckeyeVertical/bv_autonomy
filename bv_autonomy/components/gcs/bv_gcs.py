@@ -10,7 +10,6 @@ import json
 import logging
 import time
 import uuid
-from collections import OrderedDict
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -26,7 +25,6 @@ _PAYLOAD_KEYS = {
     "mission_state": "data",
     "path_progress": "progress",
     "confirm_window": "window",
-    "sahi_progress": "progress",
     "drone_fix": None,
 }
 
@@ -53,7 +51,6 @@ class BvGcs(Gcs):
         drone: Drone | None = None,
         class_ids: dict[str, int] | None = None,
         fix_interval: float = 0.5,
-        frame_cache_size: int = 32,
     ):
         """Sets up the server that connects the mission to the operator's dashboard."""
         self._host = host
@@ -62,21 +59,18 @@ class BvGcs(Gcs):
         self._drone = drone
         self._class_ids = dict(class_ids or {})
         self._fix_interval = fix_interval
-        self._frame_cache_size = frame_cache_size
 
         self._runner: web.AppRunner | None = None
         self._fix_task: asyncio.Task | None = None
         self._clients: set[web.WebSocketResponse] = set()
         self._state: dict[str, object] = {}
-        self._frames: OrderedDict[str, bytes] = OrderedDict()
+        self._crops: dict[str, bytes] = {}
         self._signals: dict[str, asyncio.Event] = {}
         self._pending: dict | None = None
         self._pending_since = 0.0
         self._answer: asyncio.Future | None = None
 
     async def start(self) -> None:
-        if self._runner is not None:
-            return
         self._runner = web.AppRunner(self._build_app())
         await self._runner.setup()
         await web.TCPSite(self._runner, self._host, self._port).start()
@@ -90,8 +84,6 @@ class BvGcs(Gcs):
             with contextlib.suppress(asyncio.CancelledError):
                 await self._fix_task
             self._fix_task = None
-        if self._answer is not None and not self._answer.done():
-            self._answer.set_result(None)
         for ws in list(self._clients):
             await ws.close()
         if self._runner is not None:
@@ -99,7 +91,7 @@ class BvGcs(Gcs):
             self._runner = None
 
     def report(self, event: str, data: dict) -> None:
-        value = data.get("state") if event == "mission_state" else data
+        value = data["state"] if event == "mission_state" else data
         if self._state.get(event) == value:
             return
         self._state[event] = value
@@ -109,17 +101,9 @@ class BvGcs(Gcs):
         pass
 
     async def ask(self, request: ApprovalRequest, timeout: float) -> bool | None:
-        if self._answer is not None and not self._answer.done():
-            log.warning("superseding pending %s with a new request", self._pending["detection_id"])
-            self._answer.set_result(None)
-
         detection_id = str(uuid.uuid4())
-        if request.crop:
-            self._frames[detection_id] = request.crop
-            while len(self._frames) > self._frame_cache_size:
-                self._frames.popitem(last=False)
-        answer = asyncio.get_running_loop().create_future()
-        self._answer = answer
+        self._crops[detection_id] = request.crop
+        self._answer = asyncio.get_running_loop().create_future()
         self._pending = {
             "detection_id": detection_id,
             "class_id": self._class_ids.get(request.label, -1),
@@ -130,28 +114,22 @@ class BvGcs(Gcs):
             "confidence": request.confidence,
             "drone_latitude": request.drone_position.lat,
             "drone_longitude": request.drone_position.lon,
-            "timeout_sec": float(timeout or 0.0),
-            "image_url": f"/frame/{detection_id}" if request.crop else None,
+            "timeout_sec": timeout,
+            "image_url": f"/frame/{detection_id}",
         }
         self._pending_since = time.monotonic()
         log.debug("awaiting approval %s: %s at %.6f, %.6f (%.0f s)", detection_id, request.label,
-                 request.position.lat, request.position.lon, timeout or 0.0)
+                  request.position.lat, request.position.lon, timeout)
         self._broadcast({"type": "pending", "pending": self._pending_for_send()})
         try:
-            done, _ = await asyncio.wait({answer}, timeout=timeout or None)
-            if not done:
-                log.debug("no answer for %s within %.0f s", detection_id, timeout)
-                return None
-            return answer.result()
+            await asyncio.wait({self._answer}, timeout=timeout or None)
+            return self._answer.result() if self._answer.done() else None
         finally:
-            if self._answer is answer:
-                self._answer = None
-                self._pending = None
-                self._broadcast({"type": "pending", "pending": None})
+            self._answer = self._pending = None
+            self._broadcast({"type": "pending", "pending": None})
 
     def signal(self, name: str) -> asyncio.Event:
         return self._signals.setdefault(name, asyncio.Event())
-
 
     def _pending_for_send(self) -> dict | None:
         if self._pending is None:
@@ -159,15 +137,14 @@ class BvGcs(Gcs):
         return {**self._pending, "age_sec": time.monotonic() - self._pending_since}
 
     def _snapshot(self) -> dict:
-        fix = self._state.get("drone_fix")
         return {
             "type": "snapshot",
             "pending": self._pending_for_send(),
             "mission_state": self._state.get("mission_state"),
-            "drone_fix": dict(fix) if fix else None,
+            "drone_fix": self._state.get("drone_fix"),
             "path_progress": self._state.get("path_progress"),
             "confirm_window": self._state.get("confirm_window"),
-            "sahi_progress": self._state.get("sahi_progress"),
+            "sahi_progress": None,
         }
 
     def _broadcast(self, payload: dict) -> None:
@@ -190,34 +167,28 @@ class BvGcs(Gcs):
             await asyncio.sleep(self._fix_interval)
 
     def _on_decision(self, data: dict) -> dict:
-        detection_id = str(data.get("detection_id", ""))
-        approved = bool(data.get("approved", False))
-        reason = str(data.get("reason", ""))
-        pending = self._pending
-        waiting = self._answer is not None and not self._answer.done()
-        if not waiting or pending is None or pending["detection_id"] != detection_id:
-            accepted, message = False, "that detection is no longer waiting for a decision"
-        else:
-            log.debug("operator %s %s%s", "APPROVED" if approved else "REJECTED", detection_id,
-                     f" ({reason})" if reason else "")
+        """Answers the question being asked, unless the decision is about an older one or comes twice."""
+        detection_id, approved = data["detection_id"], data["approved"]
+        accepted = (self._pending is not None and self._pending["detection_id"] == detection_id
+                    and not self._answer.done())
+        if accepted:
+            message = "approved" if approved else "rejected"
+            log.debug("operator %s %s", message, detection_id)
             self._answer.set_result(approved)
-            accepted, message = True, "approved" if approved else "rejected"
+        else:
+            message = "that detection is no longer waiting for a decision"
         return {"type": "decision_ack", "detection_id": detection_id, "accepted": accepted, "message": message}
 
     def _on_request(self, name: str) -> dict:
-        refusal = None
-        if name == "end_laps":
-            if self._state.get("mission_state") != "lap":
-                refusal = "End laps is only available during laps"
-            elif self.signal(name).is_set():
-                refusal = "End laps is already requested"
-        if refusal is not None:
-            log.debug("refused %s: %s", name.replace("_", " "), refusal)
-            return {"type": f"{name}_ack", "accepted": False, "message": refusal}
-        log.debug("operator requested %s", name.replace("_", " "))
-        self.signal(name).set()
-        return {"type": f"{name}_ack", "accepted": True, "message": f"{name.replace('_', ' ')} requested"}
-
+        """Sets the signal of the button that was pressed, unless it's End laps outside the laps."""
+        accepted = name != "end_laps" or self._state.get("mission_state") == "lap"
+        if accepted:
+            message = f"{name.replace('_', ' ')} requested"
+            log.debug("operator %s", message)
+            self.signal(name).set()
+        else:
+            message = "End laps is only available during laps"
+        return {"type": f"{name}_ack", "accepted": accepted, "message": message}
 
     def _build_app(self) -> web.Application:
         app = web.Application()
@@ -241,19 +212,14 @@ class BvGcs(Gcs):
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     continue
-                try:
-                    data = json.loads(msg.data)
-                except json.JSONDecodeError:
-                    continue
-                kind = data.get("type")
+                data = json.loads(msg.data)
+                kind = data["type"]
                 if kind == "decision":
                     reply = self._on_decision(data)
-                elif kind in ("end_laps", "return_home"):
-                    reply = self._on_request(kind)
                 elif kind == "preview":
                     reply = {"type": "preview_state", "enabled": False}
                 else:
-                    continue
+                    reply = self._on_request(kind)
                 await ws.send_str(json.dumps(reply))
         finally:
             self._clients.discard(ws)
@@ -261,9 +227,9 @@ class BvGcs(Gcs):
         return ws
 
     async def _frame_handler(self, request: web.Request) -> web.Response:
-        crop = self._frames.get(request.match_info["detection_id"])
+        crop = self._crops.get(request.match_info["detection_id"])
         if crop is None:
-            raise web.HTTPNotFound(text="no cached frame for that detection")
+            raise web.HTTPNotFound(text="no picture of that detection")
         return web.Response(body=crop, content_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
 
     async def _health_handler(self, request: web.Request) -> web.Response:

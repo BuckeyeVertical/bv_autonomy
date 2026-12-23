@@ -359,12 +359,7 @@ class Suas2027(Mission):
         hits = [detection for seen in self.recent for sighting, detection in seen
                 if distance_m(sighting.position, confirmed.position) <= CONFIRM_RADIUS_M]
         detection = max(hits, key=lambda detection: detection.confidence)
-        try:
-            crop = annotated_crop(detection)
-        except Exception:
-            log.exception("could not crop the %s; asking without an image", confirmed.label)
-            crop = b""
-        request = ApprovalRequest(confirmed.label, confirmed.position, detection.confidence, crop,
+        request = ApprovalRequest(confirmed.label, confirmed.position, detection.confidence, annotated_crop(detection),
                                   detection.frame.pose.position, len(hits))
         self.state.unanswered.append(request)
         self.state.save()

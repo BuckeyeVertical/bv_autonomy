@@ -332,12 +332,8 @@ class Suas2026(Mission):
         detection, position = found
         log.info("found the %s again (%.2f) at %.6f, %.6f, %.1f m from where it was confirmed", target.label,
                  detection.confidence, position.lat, position.lon, distance_m(position, target.position))
-        try:
-            crop = annotated_crop(detection)
-        except Exception:
-            log.exception("could not crop the %s; asking without an image", target.label)
-            crop = b""
-        request = ApprovalRequest(target.label, position, detection.confidence, crop, self.drone.position())
+        request = ApprovalRequest(target.label, position, detection.confidence, annotated_crop(detection),
+                                  self.drone.position())
         log.info("asking the operator about the %s, %.0f s to answer", target.label, APPROVAL_TIMEOUT_S)
         answer = await self.gcs.ask(request, APPROVAL_TIMEOUT_S)
         if answer is False:
