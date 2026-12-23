@@ -1,6 +1,7 @@
 import pytest
 
-from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting, distance_m, wanted
+from bv_autonomy.geo import distance_m
+from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting, wanted
 from bv_autonomy.types import Waypoint
 
 HERE = Waypoint(36.0, -96.0, 0.0)

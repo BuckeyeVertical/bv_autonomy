@@ -15,9 +15,9 @@ from mavsdk.asyncio.plugins.telemetry import TelemetryAsync
 from mavsdk.plugins.telemetry import FlightMode
 
 from bv_autonomy.components.drone.base import Drone, PilotTookOver
+from bv_autonomy.geo import distance_3d_m
 from bv_autonomy.types import Pose, Waypoint, WaypointSequence
 
-_EARTH_R = 6378137.0
 _ACCEPT_TIMEOUT_S = 5.0
 _RETRIES = 3
 _STALL_S = 60.0
@@ -130,12 +130,12 @@ class MavsdkDrone(Drone):
         await self._wait(lambda: self._position.relative_altitude_m >= alt - 0.5, alt / 0.5 + 30, f"reaching {alt} m")
 
     async def goto(self, point: Waypoint, speed: float | None = None, tolerance: float = 1.0) -> None:
-        if _distance_m(self.position(), point) <= tolerance:
+        if distance_3d_m(self.position(), point) <= tolerance:
             return
         await self._start_mission([_mission_item(point, speed, tolerance, fly_through=False)], point, tolerance)
         await self._wait_for_progress(
-            lambda: _distance_m(self.position(), point) <= tolerance,
-            lambda: _distance_m(self.position(), point),
+            lambda: distance_3d_m(self.position(), point) <= tolerance,
+            lambda: distance_3d_m(self.position(), point),
             {FlightMode.MISSION},
             f"flying to {point}",
         )
@@ -147,7 +147,7 @@ class MavsdkDrone(Drone):
         tolerance: float = 1.0,
         on_progress: Callable[[int], None] | None = None,
     ) -> None:
-        if len(route) == 1 and _distance_m(self.position(), route[0]) <= tolerance:
+        if len(route) == 1 and distance_3d_m(self.position(), route[0]) <= tolerance:
             if on_progress:
                 on_progress(0)
                 on_progress(1)
@@ -162,7 +162,7 @@ class MavsdkDrone(Drone):
         def to_next_point():
             progress = self._mission_progress
             next_index = progress.current if progress is not None and progress.total == len(items) else 0
-            return _distance_m(self.position(), route[min(next_index, len(route) - 1)])
+            return distance_3d_m(self.position(), route[min(next_index, len(route) - 1)])
 
         reporter = asyncio.create_task(self._report_progress(len(items), on_progress)) if on_progress else None
         try:
@@ -200,7 +200,7 @@ class MavsdkDrone(Drone):
 
         def left_to_go():
             p = self.position()
-            return _distance_m(Waypoint(p.lat, p.lon, 0.0), home) + p.alt
+            return distance_3d_m(Waypoint(p.lat, p.lon, 0.0), home) + p.alt
 
         await self._wait_for_progress(
             lambda: not self._in_air, left_to_go, {FlightMode.RETURN_TO_LAUNCH}, "returning home and landing"
@@ -271,7 +271,7 @@ class MavsdkDrone(Drone):
             progress = self._mission_progress
             return self._flight_mode == FlightMode.MISSION and (
                 (progress is not None and progress.current < progress.total)
-                or _distance_m(self.position(), last) <= tolerance
+                or distance_3d_m(self.position(), last) <= tolerance
             )
 
         await self._command(start, started, "start the mission", always_send=True)
@@ -383,12 +383,6 @@ def _mission_item(point: Waypoint, speed: float | None, tolerance: float, fly_th
         camera_photo_distance_m=float("nan"),
         vehicle_action=MissionItem.VehicleAction.NONE,
     )
-
-
-def _distance_m(a: Waypoint, b: Waypoint) -> float:
-    dx = _EARTH_R * math.radians(b.lon - a.lon) * math.cos(math.radians(a.lat))
-    dy = _EARTH_R * math.radians(b.lat - a.lat)
-    return math.sqrt(dx * dx + dy * dy + (b.alt - a.alt) ** 2)
 
 
 def _forward_mavsdk_log(level: LogLevel, message: str, file: str | None, line: int) -> bool:

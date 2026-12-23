@@ -7,9 +7,9 @@ import time
 from collections.abc import Callable
 
 from bv_autonomy.components.drone.base import Drone, PilotTookOver
+from bv_autonomy.geo import distance_3d_m, offset_m
 from bv_autonomy.types import Pose, Waypoint, WaypointSequence
 
-_EARTH_R = 6378137.0
 _TICK_S = 0.02
 
 
@@ -140,7 +140,7 @@ class FakeDrone(Drone):
     async def _fly_to(self, point: Waypoint, speed: float, tolerance: float) -> None:
         self._check_pilot()
         self._target, self._speed = point, speed
-        while _offset_m(self._position, point)[3] > tolerance:
+        while distance_3d_m(self._position, point) > tolerance:
             self._check_pilot()
             if self._target is not point:
                 return
@@ -157,23 +157,15 @@ class FakeDrone(Drone):
             target = self._target
             if target is None or not self._armed:
                 continue
-            east, north, up, _ = _offset_m(self._position, target)
+            p = self._position
+            east, north = offset_m(p, target)
             horizontal = math.hypot(east, north)
             step = min(1.0, self._speed * dt / horizontal) if horizontal > 1e-6 else 1.0
-            climb = max(-self._climb_rate * dt, min(self._climb_rate * dt, up))
+            climb = max(-self._climb_rate * dt, min(self._climb_rate * dt, target.alt - p.alt))
             if horizontal > 0.5:
                 self._yaw = math.atan2(east, north)
-            p = self._position
             self._position = Waypoint(
-                p.lat + math.degrees(north * step / _EARTH_R),
-                p.lon + math.degrees(east * step / (_EARTH_R * math.cos(math.radians(p.lat)))),
+                p.lat + (target.lat - p.lat) * step,
+                p.lon + (target.lon - p.lon) * step,
                 max(0.0, p.alt + climb),
             )
-
-
-def _offset_m(a: Waypoint, b: Waypoint) -> tuple[float, float, float, float]:
-    """Returns how far b is from a to the east, north and up, and the straight line distance, all in meters."""
-    east = _EARTH_R * math.radians(b.lon - a.lon) * math.cos(math.radians(a.lat))
-    north = _EARTH_R * math.radians(b.lat - a.lat)
-    up = b.alt - a.alt
-    return east, north, up, math.sqrt(east * east + north * north + up * up)

@@ -8,6 +8,7 @@ from mavsdk.asyncio.plugins.action import ActionError
 from mavsdk.asyncio.plugins.mission import MissionError
 from mavsdk.plugins.telemetry import FlightMode
 
+from bv_autonomy import geo
 from bv_autonomy.components.drone import PilotTookOver
 from bv_autonomy.components.drone import mavsdk_drone as md
 from bv_autonomy.types import Waypoint, WaypointSequence
@@ -270,10 +271,10 @@ async def test_return_home_finishes_long_return_and_descent(mavdrone, clock):
         mavdrone._flight_mode = FlightMode.RETURN_TO_LAUNCH
 
     mavdrone._action = SimpleNamespace(return_to_launch=AsyncMock(side_effect=enter_rtl))
-    mavdrone._position.latitude_deg = math.degrees(100 / md._EARTH_R)
+    mavdrone._position.latitude_deg = math.degrees(100 / geo._EARTH_R)
 
     def telemetry():
-        mavdrone._position.latitude_deg = math.degrees(max(0, 100 - clock.now * 50) / md._EARTH_R)
+        mavdrone._position.latitude_deg = math.degrees(max(0, 100 - clock.now * 50) / geo._EARTH_R)
         mavdrone._position.relative_altitude_m = max(0, 20 - max(0, clock.now - 2) * 5)
         mavdrone._in_air = clock.now < 6
 

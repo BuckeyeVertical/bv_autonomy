@@ -15,8 +15,9 @@ from bv_autonomy.components.gcs import BvGcs, NullGcs
 from bv_autonomy.components.platform import FakePlatform
 from bv_autonomy.components.platform.fake_world import Target
 from bv_autonomy.components.stitcher import FakeStitcher
+from bv_autonomy.geo import distance_m
 from bv_autonomy.missions.base import fly_until
-from bv_autonomy.missions.confirmation import Sighting, distance_m
+from bv_autonomy.missions.confirmation import Sighting
 from bv_autonomy.missions.suas2027 import MissionState, Site, Suas2027, sites
 from bv_autonomy.missions.suas2027.suas2027 import (
     DELIVER_ALT, DELIVER_TOLERANCE, LAP_COUNT, LAP_SPEED, LAP_TOLERANCE, PAYLOAD_SLOT, SCAN_SPEED, SCAN_TOLERANCE,

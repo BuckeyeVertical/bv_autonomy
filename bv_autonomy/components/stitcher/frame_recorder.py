@@ -12,11 +12,11 @@ import piexif
 
 from bv_autonomy.components.stitcher.exif import CameraExif, FrameGeotag, build_exif_bytes
 from bv_autonomy.components.terrain import Terrain
+from bv_autonomy.geo import distance_m
 from bv_autonomy.types import Frame, StitchProgress, Waypoint
 
 log = logging.getLogger(__name__)
 
-_EARTH_R = 6378137.0
 _NEW_ROW_TURN_DEG = 90.0
 _FRAME_NAME = re.compile(r"row(\d+)_(\d+)\.jpg")
 
@@ -57,7 +57,7 @@ class FrameRecorder:
         position = frame.pose.position
         heading = math.degrees(frame.pose.yaw) % 360.0
         new_row = self._row_heading is None or _angle_between(heading, self._row_heading) > _NEW_ROW_TURN_DEG
-        if not new_row and _distance_m(self._last, position) < self._spacing_m(frame):
+        if not new_row and distance_m(self._last, position) < self._spacing_m(frame):
             return False
         if new_row:
             self._row += 1
@@ -131,9 +131,3 @@ class FrameRecorder:
 
 def _angle_between(a: float, b: float) -> float:
     return abs((a - b + 180.0) % 360.0 - 180.0)
-
-
-def _distance_m(a: Waypoint, b: Waypoint) -> float:
-    dx = _EARTH_R * math.radians(b.lon - a.lon) * math.cos(math.radians(a.lat))
-    dy = _EARTH_R * math.radians(b.lat - a.lat)
-    return math.hypot(dx, dy)

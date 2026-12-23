@@ -1,12 +1,10 @@
 """Confirming targets over several frames, as bv_core's filtering node did."""
 
-import math
 from collections import deque
 from dataclasses import dataclass
 
+from bv_autonomy.geo import distance_m
 from bv_autonomy.types import Waypoint
-
-_EARTH_R = 6378137.0
 
 
 @dataclass
@@ -93,13 +91,6 @@ def wanted(sighting: Sighting, targets: list[Sighting], rejected: list[Sighting]
         return False
     return not any(r.label == sighting.label and distance_m(r.position, sighting.position) <= radius_m
                    for r in rejected)
-
-
-def distance_m(a: Waypoint, b: Waypoint) -> float:
-    """Returns the distance along the ground between two points, in meters."""
-    north = _EARTH_R * math.radians(b.lat - a.lat)
-    east = _EARTH_R * math.radians(b.lon - a.lon) * math.cos(math.radians(a.lat))
-    return math.hypot(north, east)
 
 
 def _centroid(points: list[Waypoint]) -> Waypoint:

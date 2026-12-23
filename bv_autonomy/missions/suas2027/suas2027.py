@@ -13,9 +13,10 @@ from bv_autonomy.components.localizer import GimbalNadirLocalizer
 from bv_autonomy.components.path_planner import SPathPlanner
 from bv_autonomy.components.platform import Platform, stop_all
 from bv_autonomy.components.stitcher import OpencvStitcher
+from bv_autonomy.geo import distance_m
 from bv_autonomy.missions import base
 from bv_autonomy.missions.base import Mission, fly_until
-from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting, distance_m
+from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting
 from bv_autonomy.types import (
     ApprovalRequest, Detection, Frame, Intrinsics, StitchProgress, Waypoint, WaypointSequence,
 )

@@ -10,7 +10,6 @@ the scan rows with the same SPathPlanner, altitude and overlap the mission uses.
 
 import argparse
 import json
-import math
 import os
 import re
 import secrets
@@ -22,6 +21,7 @@ from pathlib import Path
 
 from bv_autonomy.components.path_planner import SPathPlanner
 from bv_autonomy.components.platform import CompDronePlatform, SimPlatform, X650Platform
+from bv_autonomy.geo import distance_m
 from bv_autonomy.missions.suas2026 import sites
 from bv_autonomy.missions.suas2026.suas2026 import LAP_COUNT, SCAN_ALT, SCAN_OVERLAP
 from bv_autonomy.types import WaypointSequence
@@ -29,7 +29,6 @@ from bv_autonomy.types import WaypointSequence
 PLATFORMS = {"comp_drone": CompDronePlatform, "x650": X650Platform, "sim": SimPlatform}
 SITES_PATH = Path(sites.__file__)
 SITE_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
-EARTH_R = 6378137.0
 
 
 def _validated_boundary(boundary):
@@ -123,12 +122,6 @@ def save_region(site, kind, boundary, source, **options):
         if temporary_path.exists():
             temporary_path.unlink()
     return created
-
-
-def _distance_m(a, b):
-    dx = EARTH_R * math.radians(a.lon - b.lon) * math.cos(math.radians(b.lat))
-    dy = EARTH_R * math.radians(a.lat - b.lat)
-    return math.hypot(dx, dy)
 
 
 PAGE = """<!doctype html>
@@ -816,7 +809,7 @@ class MapHandler(BaseHTTPRequestHandler):
             self._send_json(200, {
                 "waypoints": [[point.lat, point.lon] for point in waypoints],
                 "row_count": len(waypoints) // 2,
-                "row_spacing_m": _distance_m(waypoints[1], waypoints[2]) if len(waypoints) > 2 else 0.0,
+                "row_spacing_m": distance_m(waypoints[1], waypoints[2]) if len(waypoints) > 2 else 0.0,
                 "altitude_m": SCAN_ALT,
                 "ground_msl": ground_msl,
                 "terrain_status": terrain_status,

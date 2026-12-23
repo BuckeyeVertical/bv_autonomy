@@ -3,9 +3,8 @@
 import math
 from dataclasses import dataclass
 
-from bv_autonomy.types import Waypoint, Intrinsics, Pose
-
-_EARTH_R = 6378137.0
+from bv_autonomy.geo import offset_m
+from bv_autonomy.types import Intrinsics, Pose, Waypoint
 
 
 @dataclass
@@ -21,8 +20,7 @@ def project(target: Target, pose: Pose, intrinsics: Intrinsics, width: int, heig
     h = pose.position.alt
     if h <= 0:
         return None
-    east = _EARTH_R * math.radians(target.position.lon - pose.position.lon) * math.cos(math.radians(pose.position.lat))
-    north = _EARTH_R * math.radians(target.position.lat - pose.position.lat)
+    east, north = offset_m(pose.position, target.position)
     forward = north * math.cos(pose.yaw) + east * math.sin(pose.yaw)
     right = -north * math.sin(pose.yaw) + east * math.cos(pose.yaw)
     u = intrinsics.fx * right / h + intrinsics.cx

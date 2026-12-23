@@ -6,6 +6,7 @@ Keep this file general and useful: only what agents need to write, test and debu
   fake next to it.
 - `missions/<competition>/`: a competition's mission. Competition logic lives here.
 - `types.py`: data shared between components and missions.
+- `geo.py`: distances between waypoints in meters. Use it instead of writing the math again.
 - `paths.py`: every file location (dashboard, model weights, output). Use it; never
   hard-code a path.
 

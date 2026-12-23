@@ -3,7 +3,7 @@ import asyncio
 import pytest
 import pytest_asyncio
 
-from bv_autonomy.components.drone.fake_drone import _offset_m
+from bv_autonomy.geo import distance_3d_m
 from bv_autonomy.types import Waypoint, WaypointSequence
 
 
@@ -36,14 +36,14 @@ async def test_fly_mission_refuses_ground(drone, site):
 async def test_goto_reaches_point_within_tolerance(airborne, site):
     target = site.laps[1]
     await asyncio.wait_for(airborne.goto(target, tolerance=0.5), 2)
-    assert _offset_m(airborne.position(), target)[3] <= 0.5
+    assert distance_3d_m(airborne.position(), target) <= 0.5
 
 
 async def test_fly_mission_reports_each_point_in_order(airborne, site):
     reached = []
     await asyncio.wait_for(airborne.fly_mission(site.laps, on_progress=reached.append), 2)
     assert reached == list(range(len(site.laps) + 1))
-    assert _offset_m(airborne.position(), site.laps[-1])[3] <= 1
+    assert distance_3d_m(airborne.position(), site.laps[-1]) <= 1
 
 
 async def test_hold_stops_partway_and_fly_mission_returns(airborne):
@@ -75,7 +75,7 @@ async def test_land_reaches_ground_and_disarms(airborne):
 async def test_return_home_lands_at_home(airborne, site):
     await asyncio.wait_for(airborne.goto(site.laps[1]), 2)
     await asyncio.wait_for(airborne.return_home(), 2)
-    assert _offset_m(airborne.position(), airborne.home())[3] <= 0.1
+    assert distance_3d_m(airborne.position(), airborne.home()) <= 0.1
     assert not airborne.in_air()
     assert not airborne.is_armed()
 
