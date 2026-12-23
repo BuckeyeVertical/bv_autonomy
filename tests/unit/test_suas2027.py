@@ -7,6 +7,7 @@ from bv_autonomy import paths
 from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
 from bv_autonomy.components.detector import FakeDetector
 from bv_autonomy.components.drone import PilotTookOver
+from bv_autonomy.components.gcs import BvGcs, NullGcs
 from bv_autonomy.components.platform import FakePlatform
 from bv_autonomy.components.platform.fake_world import Target
 from bv_autonomy.components.stitcher import FakeStitcher
@@ -37,8 +38,8 @@ def make_mission(drone, gcs, targets, tmp_path):
     """Builds 2027 missions on a fake platform, with fakes for the detector, stitcher and GCS."""
     small = Intrinsics(width=100, height=100, fx=100, fy=100, cx=50, cy=50, dist=np.zeros(5))
 
-    def make(state):
-        mission = Suas2027(state, FakePlatform(drone, targets, small, fps=50))
+    def make(state, use_gcs=True):
+        mission = Suas2027(state, FakePlatform(drone, targets, small, fps=50), use_gcs)
         mission.detector = FakeDetector(targets)
         mission.stitcher = FakeStitcher(tmp_path / "map", keep_every=1)
         mission.gcs = gcs
@@ -123,8 +124,8 @@ def test_waypoints_are_reached_within_the_100_ft_the_rules_ask_for():
     assert LAP_TOLERANCE < MAX_WAYPOINT_MISS_M
 
 
-@pytest.mark.parametrize("resume", [False, True])
-async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027, monkeypatch, resume):
+@pytest.mark.parametrize("resume,gcs_on", [(False, True), (True, False)])
+async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027, monkeypatch, resume, gcs_on):
     from bv_autonomy.missions.suas2027 import __main__ as entry
 
     site_2027.laps["b"] = WaypointSequence(reversed(lap))
@@ -136,7 +137,8 @@ async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027,
     calls = []
 
     class StandInMission:
-        def __init__(self, state, platform):
+        def __init__(self, state, platform, use_gcs):
+            assert use_gcs is gcs_on
             assert state == MissionState.load() == (
                 saved if resume else MissionState.new(site_2027, "b", platform.intrinsics))
 
@@ -152,9 +154,8 @@ async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027,
 
     monkeypatch.setattr("builtins.input", lambda prompt="": "y")
     monkeypatch.setattr(entry, "SITE", site_2027)
-    monkeypatch.setattr(entry, "SimPlatform", lambda: FakePlatform(drone))
     monkeypatch.setattr(entry, "Suas2027", StandInMission)
-    await entry.main(lap=None if resume else "b", resume=resume)
+    await entry.main(FakePlatform(drone), lap=None if resume else "b", resume=resume, use_gcs=gcs_on)
     assert calls == ["connected", "started", "disconnected"]
     assert old_log.exists() is resume
 
@@ -501,3 +502,44 @@ async def test_sightings_of_a_declined_target_leave_it_and_its_neighbor_alone(mi
     [request] = mission.state.unanswered
     assert request.hits == 3 and distance_m(request.position, north(16)) < 0.01
     assert mission.state.rejected == [Sighting("person", north(0))]
+
+
+@pytest.mark.parametrize("use_gcs,expected", [(True, BvGcs), (False, NullGcs)])
+def test_the_dashboard_only_runs_with_the_gcs_on(drone, scan, use_gcs, expected):
+    assert type(Suas2027(scan, FakePlatform(drone), use_gcs).gcs) is expected
+
+
+async def test_with_the_gcs_off_the_whole_scan_is_flown_before_delivering(make_mission, drone, gcs, targets, scan):
+    route = list(scan.scan_route)
+    targets.append(Target("person", along(route, 0, 0.3)))
+    mission = make_mission(scan, use_gcs=False)
+    await asyncio.wait_for(await start(mission), 10)
+    assert gcs.requests == []
+    assert drone.reached == route
+    to_start, drop = drone.gotos
+    assert to_start == (route[0], TRANSIT_SPEED, SCAN_TOLERANCE)
+    assert distance_m(drop[0], targets[0].position) < 2
+    assert [action[1:] for action in mission.payload.log] == [("release", PAYLOAD_SLOT)]
+    assert distance_m(MissionState.load().delivered.position, targets[0].position) < 2
+    assert not drone.in_air()
+
+
+async def test_with_the_gcs_off_and_nothing_found_it_flies_home_without_a_drop(make_mission, drone, scan):
+    mission = make_mission(scan, use_gcs=False)
+    await asyncio.wait_for(await start(mission), 10)
+    assert mission.payload.log == []
+    assert MissionState.load().delivered is None
+    assert not drone.in_air()
+
+
+async def test_with_the_gcs_off_the_target_seen_most_often_is_picked_even_after_a_resume(make_mission, scan):
+    scan.scan_route = WaypointSequence()
+    first = make_mission(scan, use_gcs=False)
+    sightings = SightingScript(first, BEVY_INTRINSICS)
+    for seen in ([0], [0], [0], [0, 40], [40], [40], [40], [40], [80], [80], [80]):
+        await sightings.see(*seen)
+    assert [request.hits for request in first.state.unanswered] == [4, 5, 3]
+    resumed = make_mission(MissionState.load(), use_gcs=False)
+    await resumed.find_target(TRANSIT_SPEED, SCAN_SPEED, SCAN_TOLERANCE)
+    assert distance_m(resumed.state.target.position, north(40)) < 0.01
+    assert resumed.state.unanswered == []

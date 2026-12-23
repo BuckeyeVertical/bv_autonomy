@@ -34,6 +34,10 @@ uv run python -m bv_autonomy.missions.suas2027 --lap a
 Its scan doesn't stop for targets. Each one confirmed waits in a queue on the dashboard: Approve
 delivers to it, and Reject moves on to the next. Until you answer, each new sighting of the target is
 averaged into the position it delivers to. After the scan the drone holds until all are answered.
+
+Add `--no-gcs` to fly without the dashboard. It then scans the whole area before delivering to the
+target it saw most often. Add it again when resuming.
+
 Resuming it with `--resume` starts the lap it was on again. Its outputs are in `output/suas2027/`.
 
 Type `y` when it asks `Start the mission? [y/N]`.

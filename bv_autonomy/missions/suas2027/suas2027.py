@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from bv_autonomy import paths
 from bv_autonomy.components.detector import LtdetrDetector
-from bv_autonomy.components.gcs import BvGcs
+from bv_autonomy.components.gcs import BvGcs, NullGcs
 from bv_autonomy.components.gcs.crop import annotated_crop
 from bv_autonomy.components.localizer import GimbalNadirLocalizer
 from bv_autonomy.components.path_planner import SPathPlanner
@@ -63,9 +63,9 @@ class MissionState(base.MissionState):
     Only whole laps are counted, so a resumed mission starts the lap it was on again. The rules require
     that after the safety pilot takes over.
 
-    A confirmed target waits in unanswered until the operator answers, and every new sighting of it is
-    averaged into its position meanwhile. Declining it moves it to rejected,
-    and deploying to it makes it the target, which becomes delivered after the drop.
+    A confirmed target waits in unanswered until the operator answers, or until the scan ends with the GCS
+    off, and every new sighting of it is averaged into its position meanwhile. Declining it moves it to
+    rejected, and deploying to it makes it the target, which becomes delivered after the drop.
     """
 
     path = paths.SUAS2027_STATE
@@ -118,10 +118,11 @@ class Suas2027(Mission):
     """SUAS 2027: fly laps, scan the search area for the hiker, deliver to them, then return home.
 
     The scan never stops for a target. Each one confirmed joins a queue for the operator, and the drone
-    keeps scanning until they deploy to one.
+    keeps scanning until they deploy to one. With the GCS off there's nobody to ask, so it scans the whole
+    area first and then delivers to the target it saw most often.
     """
 
-    def __init__(self, state: MissionState, platform: Platform):
+    def __init__(self, state: MissionState, platform: Platform, use_gcs: bool = True):
         self.state = state
         self.platform = platform
         self.drone = platform.drone
@@ -130,7 +131,8 @@ class Suas2027(Mission):
         self.detector = LtdetrDetector(thresholds=DETECTION_THRESHOLDS)
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2027_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
-        self.gcs = BvGcs(drone=self.drone, class_ids=CLASS_IDS)
+        self.gcs = BvGcs(drone=self.drone, class_ids=CLASS_IDS) if use_gcs else NullGcs()
+        self.find_target = self.find_with_operator if use_gcs else self.find_alone
         self.window = ConfirmationWindow(CLASS_IDS, CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
         self.recent: deque[list[tuple[Sighting, Detection]]] = deque(maxlen=CONFIRM_FRAMES)
         self.questions: asyncio.Queue[ApprovalRequest] = asyncio.Queue()
@@ -234,16 +236,29 @@ class Suas2027(Mission):
             log.info("laps done")
 
     async def scan(self, transit_speed: float, speed: float, tolerance: float):
-        """Scans the search area, leaving it only to deliver where the operator deploys, then finishes it for the map."""
+        """Scans the search area for a target, delivers to it, then finishes whatever is left of the scan for the map."""
+        if self.state.target is None and self.state.delivered is None:
+            await self.find_target(transit_speed, speed, tolerance)
+        if self.state.target is not None:
+            await self.deliver(self.state.target, transit_speed)
+        await self.fly_rows(transit_speed, speed, tolerance)
+
+    async def find_with_operator(self, transit_speed: float, speed: float, tolerance: float):
+        """Scans until the operator deploys to a target, or until they've declined every one."""
         async def search():
             await self.fly_rows(transit_speed, speed, tolerance)
             await self.wait_for_answers()
 
-        if self.state.target is None and self.state.delivered is None:
-            await fly_until(search(), self.ask_operator())
-        if self.state.target is not None:
-            await self.deliver(self.state.target, transit_speed)
+        await fly_until(search(), self.ask_operator())
+
+    async def find_alone(self, transit_speed: float, speed: float, tolerance: float):
+        """Scans the whole area, then deploys to the target seen most often, if any were confirmed."""
         await self.fly_rows(transit_speed, speed, tolerance)
+        if not self.state.unanswered:
+            log.warning("the scan confirmed no targets, so there's nowhere to deliver")
+            return
+        log.info("picking the target seen most often out of %d", len(self.state.unanswered))
+        self.deploy_to(max(self.state.unanswered, key=lambda request: request.hits))
 
     async def fly_rows(self, transit_speed: float, speed: float, tolerance: float):
         """Flies the scan rows left while watching the camera, without stopping for anything it sees.
@@ -352,7 +367,7 @@ class Suas2027(Mission):
         self.state.unanswered.append(request)
         self.state.save()
         self.questions.put_nowait(request)
-        log.info("confirmed a %s at %.6f, %.6f, %d waiting for the operator", confirmed.label,
+        log.info("confirmed a %s at %.6f, %.6f, %d waiting", confirmed.label,
                  confirmed.position.lat, confirmed.position.lon, len(self.state.unanswered))
 
     async def ask_operator(self):
@@ -360,19 +375,23 @@ class Suas2027(Mission):
         while True:
             request = await self.questions.get()
             deploy = await self.gcs.ask(request, timeout=0)
-            sighting = Sighting(request.label, request.position)
-            log.info("operator %s the %s at %.6f, %.6f, averaged over %d sightings",
-                     "deployed to" if deploy else "declined", request.label, request.position.lat,
-                     request.position.lon, request.hits)
             if deploy:
-                self.state.target = sighting
-                self.state.unanswered.clear()
-                self.state.save()
+                self.deploy_to(request)
                 return
+            log.info("operator declined the %s at %.6f, %.6f", request.label, request.position.lat,
+                     request.position.lon)
             self.state.unanswered.remove(request)
-            self.state.rejected.append(sighting)
+            self.state.rejected.append(Sighting(request.label, request.position))
             self.state.save()
             self.questions.task_done()
+
+    def deploy_to(self, request: ApprovalRequest):
+        """Makes a confirmed target the one to deliver to, dropping the rest since there's only one payload."""
+        log.info("deploying to the %s at %.6f, %.6f, averaged over %d sightings", request.label,
+                 request.position.lat, request.position.lon, request.hits)
+        self.state.target = Sighting(request.label, request.position)
+        self.state.unanswered.clear()
+        self.state.save()
 
     async def wait_for_answers(self):
         """Holds until the operator has answered every question still queued."""
