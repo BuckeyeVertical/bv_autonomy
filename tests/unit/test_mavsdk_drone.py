@@ -223,6 +223,7 @@ async def test_report_progress_ignores_mismatched_total_and_duplicate_updates(ma
 
 async def test_start_mission_uploads_even_if_previous_mission_mode_is_active(mavdrone, clock):
     mavdrone._mission = SimpleNamespace(upload_mission=AsyncMock(), start_mission=AsyncMock())
+    mavdrone._action = SimpleNamespace(set_current_speed=AsyncMock())
     point = Waypoint(0.001, 0, 20)
     mavdrone._mission_progress = SimpleNamespace(current=3, total=3)
 
@@ -244,6 +245,24 @@ async def test_start_mission_rejects_old_completed_telemetry_far_from_destinatio
     with pytest.raises(RuntimeError, match="start the mission"):
         await mavdrone._start_mission([md._mission_item(point, 12, 4, True)], point, 4)
     assert mavdrone._mission.upload_mission.await_count == md._RETRIES
+
+
+@pytest.mark.parametrize("speed,sent", [(12.0, [12.0]), (None, [])])
+async def test_the_speed_is_set_once_the_mission_starts_so_the_first_leg_flies_at_it(mavdrone, clock, speed, sent):
+    events = []
+    mavdrone._mission = SimpleNamespace(upload_mission=AsyncMock(),
+                                        start_mission=AsyncMock(side_effect=lambda: events.append("started")))
+    mavdrone._action = SimpleNamespace(set_current_speed=AsyncMock(side_effect=events.append))
+    point = Waypoint(0.001, 0, 20)
+    await mavdrone._start_mission([md._mission_item(point, speed, 4, True)], point, 4)
+    assert events == ["started", *sent]
+
+
+async def test_a_speed_px4_never_confirms_does_not_stop_the_flight(mavdrone, clock):
+    refused = AsyncMock(side_effect=ActionError(SimpleNamespace(name="TIMEOUT"), "test"))
+    mavdrone._action = SimpleNamespace(set_current_speed=refused)
+    await mavdrone._set_speed(10.0)
+    assert refused.await_count == md._RETRIES
 
 
 async def test_return_home_finishes_long_return_and_descent(mavdrone, clock):

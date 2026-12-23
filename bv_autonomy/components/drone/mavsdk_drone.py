@@ -275,6 +275,24 @@ class MavsdkDrone(Drone):
             )
 
         await self._command(start, started, "start the mission", always_send=True)
+        await self._set_speed(items[0].speed_m_s)
+
+    async def _set_speed(self, speed: float) -> None:
+        """Sets the speed of the mission PX4 is flying, or leaves PX4's own if it's NaN.
+
+        PX4 applies a mission item's speed only once the drone reaches it, so the flight to the first point
+        needs this. If PX4 never confirms it, that flight is only slower, so this warns instead of raising.
+        """
+        if math.isnan(speed):
+            return
+        for _ in range(_RETRIES):
+            self._check_pilot()
+            try:
+                await self._action.set_current_speed(speed)
+                return
+            except ActionError as exc:
+                error = exc
+        log.warning("PX4 didn't confirm a speed of %g m/s (%s)", speed, error)
 
     async def _report_progress(self, total: int, on_progress: Callable[[int], None]) -> None:
         """Calls on_progress with the number of points reached each time the mission moves on to the next
