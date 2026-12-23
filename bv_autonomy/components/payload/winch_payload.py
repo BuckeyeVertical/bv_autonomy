@@ -2,6 +2,7 @@
 
 import asyncio
 import bisect
+import itertools
 import logging
 import time
 from dataclasses import dataclass
@@ -59,24 +60,6 @@ class PayloadConfig:
     pre_drop_s: float
     drops: dict[str, Drop]
 
-    def __post_init__(self):
-        if self.plate.actuator_set == self.clamp.actuator_set:
-            raise ValueError("the plate and clamp need different actuator sets")
-        if self.pre_drop_s < 0:
-            raise ValueError("pre_drop_s can't be negative")
-        positions = [(self.plate, "plate hold", self.plate_hold_us), (self.clamp, "unclamped", self.unclamped_us)]
-        for slot, drop in self.drops.items():
-            positions += [(self.plate, f"plate {slot} drop", drop.plate_us),
-                          (self.clamp, f"{slot} clamped", drop.clamped_us)]
-            if any(phase.duration_s < 0 or phase.toggle_s <= 0 for phase in drop.phases):
-                raise ValueError(f"{slot} has a phase with a negative duration or a toggle that isn't positive")
-            if sum(phase.duration_s for phase in drop.phases) <= 0:
-                raise ValueError(f"{slot}'s phases must last more than 0 s, or the plate moves out and straight back")
-        unreachable = [f"{name} {pulse:g} us" for servo, name, pulse in positions
-                       if not servo.min_us <= pulse <= servo.max_us]
-        if unreachable:
-            raise ValueError(f"outside the servo's pulse range, so PX4 would never reach them: {', '.join(unreachable)}")
-
 
 AIRCRAFT_PAYLOAD = PayloadConfig(
     plate=Servo(actuator_set=2, min_us=800, max_us=2200),
@@ -85,10 +68,8 @@ AIRCRAFT_PAYLOAD = PayloadConfig(
     unclamped_us=1900,
     pre_drop_s=1.0,
     drops={
-        "bottle": Drop(plate_us=2050, clamped_us=2020,
-                       phases=(BrakePhase(0.0, 0.2), BrakePhase(9.0, 0.15), BrakePhase(10.0, 0.1))),
-        "beacon": Drop(plate_us=1360, clamped_us=2020,
-                       phases=(BrakePhase(0.0, 0.2), BrakePhase(8.0, 0.15), BrakePhase(20.0, 0.1))),
+        "bottle": Drop(plate_us=2050, clamped_us=2020, phases=(BrakePhase(9.0, 0.15), BrakePhase(10.0, 0.1))),
+        "beacon": Drop(plate_us=1360, clamped_us=2020, phases=(BrakePhase(8.0, 0.15), BrakePhase(20.0, 0.1))),
     },
 )
 
@@ -97,52 +78,33 @@ class DropSequence:
     """Where the plate and clamp should be at each moment of one drop.
 
     The clamp brakes for pre_drop_s before the plate moves, then the plate stays at the drop position
-    through the braking phases while the clamp toggles in one continuous rhythm. At the end the plate
-    returns to hold and the clamp opens, so the other payload is held again.
+    through the braking phases while the clamp toggles in one continuous rhythm.
     """
 
     def __init__(self, config: PayloadConfig, slot: str):
         self._config = config
         self._drop = config.drops[slot]
-        phases = [phase for phase in self._drop.phases if phase.duration_s > 0]
-        self.total_s = config.pre_drop_s + sum(phase.duration_s for phase in phases)
-        self._flips = self._flip_times(phases)
-        self.stages: list[tuple[float, str]] = []
-        if config.pre_drop_s > 0:
-            self.stages.append((0.0, "braking before the plate opens"))
-        start = config.pre_drop_s
-        for phase in phases:
-            self.stages.append((start, f"plate open, clamp toggling every {phase.toggle_s * 1000:.0f} ms "
-                                       f"for {phase.duration_s:g} s"))
-            start += phase.duration_s
+        before_drop = BrakePhase(config.pre_drop_s, self._drop.phases[0].toggle_s)
+        self.phases = (before_drop, *self._drop.phases)
+        *self._starts, self.total_s = itertools.accumulate((phase.duration_s for phase in self.phases), initial=0.0)
+        self._flips = self._flip_times()
 
-    def stage_at(self, elapsed_s: float) -> int:
-        """Returns which of the drop's stages this time into the drop falls in."""
-        return max(bisect.bisect_right([start for start, _ in self.stages], elapsed_s) - 1, 0)
+    def phase_at(self, elapsed_s: float) -> int:
+        """Returns which phase this time into the drop falls in, where 0 is the one before the plate moves."""
+        return bisect.bisect_right(self._starts, elapsed_s) - 1
 
-    def _flip_times(self, phases: list[BrakePhase]) -> list[float]:
-        """Returns the times at which the clamp changes position, each one toggle after the last."""
-        segments, start = [], 0.0
-        if self._config.pre_drop_s > 0:
-            segments.append((0.0, phases[0].toggle_s))
-            start = self._config.pre_drop_s
-        for phase in phases:
-            segments.append((start, phase.toggle_s))
-            start += phase.duration_s
-        flips, t = [], 0.0
-        while True:
-            t += next(toggle for segment_start, toggle in reversed(segments) if segment_start <= t)
-            if t >= self.total_s:
-                return flips
-            flips.append(t)
-
-    def positions_at(self, elapsed_s: float) -> tuple[float, float, bool]:
-        """Returns the plate and clamp pulse widths at this time into the drop, and whether it's over."""
-        if elapsed_s >= self.total_s:
-            return self._config.plate_hold_us, self._config.unclamped_us, True
-        plate = self._config.plate_hold_us if elapsed_s < self._config.pre_drop_s else self._drop.plate_us
+    def positions_at(self, elapsed_s: float) -> tuple[float, float]:
+        """Returns the plate and clamp pulse widths at this time into the drop."""
+        plate = self._config.plate_hold_us if self.phase_at(elapsed_s) == 0 else self._drop.plate_us
         clamped = bisect.bisect_right(self._flips, elapsed_s) % 2 == 0
-        return plate, self._drop.clamped_us if clamped else self._config.unclamped_us, False
+        return plate, self._drop.clamped_us if clamped else self._config.unclamped_us
+
+    def _flip_times(self) -> list[float]:
+        """Returns the times at which the clamp changes position, each one toggle after the last."""
+        flips, t = [], 0.0
+        while (t := t + self.phases[self.phase_at(t)].toggle_s) < self.total_s:
+            flips.append(t)
+        return flips
 
 
 class WinchPayload(Payload):
@@ -173,22 +135,18 @@ class WinchPayload(Payload):
 
     async def release(self, slot: str) -> None:
         """Drops the payload in the given slot and returns the plate and clamp to rest."""
-        if slot not in self._config.drops:
-            raise ValueError(f"no payload slot {slot!r}")
         sequence = DropSequence(self._config, slot)
         self._sent = self._unconfirmed = 0
-        stage = None
+        current = None
         started = time.monotonic()
         try:
-            while True:
-                elapsed = time.monotonic() - started
-                plate, clamp, done = sequence.positions_at(elapsed)
-                if done:
-                    break
-                if sequence.stage_at(elapsed) != stage:
-                    stage = sequence.stage_at(elapsed)
-                    log.info("%s: %s", slot, sequence.stages[stage][1])
-                await self._set(plate, clamp)
+            while (elapsed := time.monotonic() - started) < sequence.total_s:
+                if sequence.phase_at(elapsed) != current:
+                    current = sequence.phase_at(elapsed)
+                    phase = sequence.phases[current]
+                    log.info("%s: plate %s, clamp toggling every %.0f ms for %g s", slot,
+                             "open" if current else "still at hold", phase.toggle_s * 1000, phase.duration_s)
+                await self._set(*sequence.positions_at(elapsed))
                 await asyncio.sleep(_TICK_S)
         except BaseException:
             log.warning("%s: drop stopped, putting the plate back at hold", slot)

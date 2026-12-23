@@ -15,12 +15,8 @@ PLATE, CLAMP = Servo(2, 800, 2200), Servo(1, 800, 2200)
 HOLD, OPEN = 1685, 1900
 
 
-def config(**changes):
-    settings = dict(plate=PLATE, clamp=CLAMP, plate_hold_us=HOLD, unclamped_us=OPEN, pre_drop_s=0.05,
-                    drops={"bottle": Drop(2050, 2020, (BrakePhase(0.0, 0.2), BrakePhase(0.11, 0.03),
-                                                       BrakePhase(0.07, 0.02)))})
-    settings.update(changes)
-    return PayloadConfig(**settings)
+CONFIG = PayloadConfig(plate=PLATE, clamp=CLAMP, plate_hold_us=HOLD, unclamped_us=OPEN, pre_drop_s=0.05,
+                       drops={"bottle": Drop(2050, 2020, (BrakePhase(0.11, 0.03), BrakePhase(0.07, 0.02)))})
 
 
 class ActuatorDrone:
@@ -45,16 +41,15 @@ def test_servo_maps_its_pulse_range_onto_minus_one_to_one():
     assert (PLATE.value(800), PLATE.value(1500), PLATE.value(2200)) == (-1.0, 0.0, 1.0)
 
 
-@pytest.mark.parametrize("changes,message", [
-    ({"clamp": Servo(2, 800, 2200)}, "different actuator sets"),
-    ({"plate_hold_us": 2300}, "plate hold 2300"),
-    ({"drops": {"bottle": Drop(2050, 2020, (BrakePhase(0.0, 0.1),))}}, "more than 0 s"),
-    ({"drops": {"bottle": Drop(2050, 2020, (BrakePhase(1.0, 0.0),))}}, "toggle"),
-    ({"pre_drop_s": -1}, "negative"),
-])
-def test_config_refuses_what_would_never_release(changes, message):
-    with pytest.raises(ValueError, match=message):
-        config(**changes)
+def test_aircraft_settings_are_ones_the_servos_can_follow():
+    config = AIRCRAFT_PAYLOAD
+    assert config.plate.actuator_set != config.clamp.actuator_set
+    assert config.pre_drop_s >= 0
+    for drop in config.drops.values():
+        plate = [config.plate.value(pulse_us) for pulse_us in (config.plate_hold_us, drop.plate_us)]
+        clamp = [config.clamp.value(pulse_us) for pulse_us in (config.unclamped_us, drop.clamped_us)]
+        assert all(-1.0 <= value <= 1.0 for value in plate + clamp)
+        assert all(phase.duration_s > 0 and phase.toggle_s > 0 for phase in drop.phases)
 
 
 def test_aircraft_config_is_bv_cores():
@@ -62,29 +57,28 @@ def test_aircraft_config_is_bv_cores():
     assert DropSequence(AIRCRAFT_PAYLOAD, "beacon").total_s == pytest.approx(29.0)
 
 
-def test_drop_brakes_before_the_plate_moves_then_rests_at_the_end():
-    sequence = DropSequence(config(), "bottle")
+def test_drop_brakes_before_the_plate_moves():
+    sequence = DropSequence(CONFIG, "bottle")
     assert sequence.total_s == pytest.approx(0.23)
-    assert sequence.positions_at(0.0) == (HOLD, 2020, False)
-    assert sequence.positions_at(0.04)[0] == HOLD
+    assert sequence.positions_at(0.0) == (HOLD, 2020)
+    assert sequence.positions_at(0.04) == (HOLD, OPEN)
     assert sequence.positions_at(0.06)[0] == 2050
-    assert sequence.positions_at(0.24) == (HOLD, OPEN, True)
 
 
 def test_clamp_toggles_in_one_rhythm_using_each_phases_interval():
-    sequence = DropSequence(config(), "bottle")
+    sequence = DropSequence(CONFIG, "bottle")
     assert sequence._flips == pytest.approx([0.03, 0.06, 0.09, 0.12, 0.15, 0.18, 0.20, 0.22])
 
 
 async def test_start_puts_the_plate_at_hold_and_the_clamp_open():
     drone = ActuatorDrone()
-    await WinchPayload(drone, config()).start()
+    await WinchPayload(drone, CONFIG).start()
     assert drone.last(2) == round(PLATE.value(HOLD), 4) and drone.last(1) == round(CLAMP.value(OPEN), 4)
 
 
 async def test_release_drops_on_schedule_and_ends_at_rest():
     drone = ActuatorDrone()
-    payload = WinchPayload(drone, config())
+    payload = WinchPayload(drone, CONFIG)
     started = time.monotonic()
     await payload.release("bottle")
     assert time.monotonic() - started == pytest.approx(0.23, abs=0.05)
@@ -99,14 +93,14 @@ async def test_unconfirmed_commands_are_retried_and_the_drop_still_ends_on_time(
     monkeypatch.setattr(ap, "_RETRY_S", 0.01)
     drone = ActuatorDrone(failures=3)
     started = time.monotonic()
-    await WinchPayload(drone, config()).release("bottle")
+    await WinchPayload(drone, CONFIG).release("bottle")
     assert time.monotonic() - started == pytest.approx(0.23, abs=0.06)
     assert drone.last(2) == round(PLATE.value(HOLD), 4)
 
 
 async def test_a_stopped_drop_returns_to_rest():
     drone = ActuatorDrone()
-    task = asyncio.create_task(WinchPayload(drone, config()).release("bottle"))
+    task = asyncio.create_task(WinchPayload(drone, CONFIG).release("bottle"))
     await asyncio.sleep(0.08)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -117,30 +111,26 @@ async def test_a_stopped_drop_returns_to_rest():
 async def test_start_raises_if_px4_never_confirms(monkeypatch):
     monkeypatch.setattr(ap, "_RETRY_S", 0.001)
     with pytest.raises(RuntimeError, match="didn't confirm"):
-        await WinchPayload(ActuatorDrone(failures=1000), config()).start()
+        await WinchPayload(ActuatorDrone(failures=1000), CONFIG).start()
 
 
-async def test_unknown_slot_and_pick_up_are_refused():
-    payload = WinchPayload(ActuatorDrone(), config())
-    with pytest.raises(ValueError, match="no payload slot"):
-        await payload.release("beacon")
+async def test_pick_up_is_refused():
     with pytest.raises(NotImplementedError):
-        await payload.pick_up()
+        await WinchPayload(ActuatorDrone(), CONFIG).pick_up()
 
 
-async def test_each_stage_of_the_drop_is_logged_once(caplog):
+async def test_each_phase_of_the_drop_is_logged_once(caplog):
     with caplog.at_level(logging.INFO, logger=ap.__name__):
-        await WinchPayload(ActuatorDrone(), config()).release("bottle")
-    stages = len(DropSequence(config(), "bottle").stages)
+        await WinchPayload(ActuatorDrone(), CONFIG).release("bottle")
     lines = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
-    assert len(lines) == stages + 1
+    assert len(lines) == len(DropSequence(CONFIG, "bottle").phases) + 1
     assert len(set(lines)) == len(lines)
 
 
 async def test_unconfirmed_commands_are_warned_about_once_until_they_recover(caplog, monkeypatch):
     monkeypatch.setattr(ap, "_RETRY_S", 0.001)
     with caplog.at_level(logging.INFO, logger=ap.__name__):
-        await WinchPayload(ActuatorDrone(failures=4), config()).start()
+        await WinchPayload(ActuatorDrone(failures=4), CONFIG).start()
     levels = [r.levelno for r in caplog.records]
     assert levels.count(logging.WARNING) == 1
     assert levels[-1] == logging.INFO
@@ -148,8 +138,8 @@ async def test_unconfirmed_commands_are_warned_about_once_until_they_recover(cap
 
 async def test_stopping_rests_the_payload_and_never_raises(caplog):
     drone = ActuatorDrone()
-    await WinchPayload(drone, config()).stop()
+    await WinchPayload(drone, CONFIG).stop()
     assert drone.last(2) == round(PLATE.value(HOLD), 4) and drone.last(1) == round(CLAMP.value(OPEN), 4)
     with caplog.at_level(logging.WARNING):
-        await WinchPayload(ActuatorDrone(failures=100), config()).stop()
+        await WinchPayload(ActuatorDrone(failures=100), CONFIG).stop()
     assert any(r.levelno == logging.WARNING for r in caplog.records)
