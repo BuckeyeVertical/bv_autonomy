@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from bv_autonomy import paths
-from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
+from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
 from bv_autonomy.components.detector import (
     BevyDetector, DfineDetector, FakeDetector, LtdetrDetector, TensorrtDetector,
 )

@@ -10,6 +10,7 @@ import threading
 import time
 
 from bv_autonomy.components.camera.base import Camera
+from bv_autonomy.components.camera.newest import Newest
 from bv_autonomy.types import Frame, Intrinsics, Pose, Waypoint
 
 log = logging.getLogger(__name__)
@@ -38,10 +39,8 @@ class LinkCamera(Camera):
         self._receiver = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
-        self._stopping = threading.Event()
         self._skipping = False
-        self._newest: Frame | None = None
-        self._new_frame = asyncio.Event()
+        self._newest = Newest()
 
     async def start(self) -> None:
         if self._thread is not None:
@@ -49,45 +48,30 @@ class LinkCamera(Camera):
         self._receiver = _open(self._source, self._decoder)
         self._receiver.start()
         self._loop = asyncio.get_running_loop()
-        self._stopping.clear()
         self._thread = threading.Thread(target=self._receive_forever, name="link-camera", daemon=True)
         self._thread.start()
 
     async def stop(self) -> None:
         if self._thread is None:
             return
-        self._stopping.set()
         self._receiver.stop()
         await asyncio.to_thread(self._thread.join, 2.0)
         self._thread = None
-        self._newest = None
-        self._new_frame.clear()
+        self._newest.clear()
 
     async def latest(self, timeout: float | None = None) -> Frame | None:
-        if not self._new_frame.is_set():
-            waiting = asyncio.ensure_future(self._new_frame.wait())
-            try:
-                await asyncio.wait({waiting}, timeout=timeout)
-            finally:
-                waiting.cancel()
-            if not self._new_frame.is_set():
-                return None
-        self._new_frame.clear()
-        height, width = self._newest.image.shape[:2]
-        if (width, height) != (self._intrinsics.width, self._intrinsics.height):
+        frame = await self._newest.take(timeout)
+        if frame is not None and frame.image.shape[:2] != (self._intrinsics.height, self._intrinsics.width):
+            height, width = frame.image.shape[:2]
             raise ValueError(f"the drone sends {width}x{height} images, but the lens calibration is for "
                              f"{self._intrinsics.width}x{self._intrinsics.height}")
-        return self._newest
+        return frame
 
     def _receive_forever(self) -> None:
         for received in self._receiver.frames():
-            if self._stopping.is_set():
-                return
             self._loop.call_soon_threadsafe(self._on_frame, received)
 
     def _on_frame(self, received) -> None:
-        if self._stopping.is_set():
-            return
         pose = _pose(received.meta)
         if (pose is None) != self._skipping:
             self._skipping = pose is None
@@ -95,14 +79,13 @@ class LinkCamera(Camera):
                         else "frames are stamped with the drone's position and attitude again")
         if pose is None:
             return
-        self._newest = Frame(
+        self._newest.put(Frame(
             image=received.image,
             time=time.monotonic(),
             pose=pose,
             intrinsics=self._intrinsics,
             sequence=received.meta.frame_seq,
-        )
-        self._new_frame.set()
+        ))
 
 
 def _open(source: str, decoder: str):
@@ -124,7 +107,7 @@ def _pose(meta) -> Pose | None:
     return Pose(
         position=Waypoint(meta.lat_deg, meta.lon_deg, meta.alt_rel_m),
         roll=math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)),
-        pitch=math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x)))),
+        pitch=math.asin(2 * (w * y - z * x)),
         yaw=math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
         time=meta.t_exposure_us / 1e6,
     )

@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from bv_autonomy import paths
-from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
+from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
 from bv_autonomy.components.detector import FakeDetector
 from bv_autonomy.components.drone import FakeDrone
 from bv_autonomy.components.gcs import NullGcs

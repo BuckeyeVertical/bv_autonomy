@@ -8,10 +8,23 @@ import cv2
 import numpy as np
 
 from bv_autonomy.components.camera.base import Camera
+from bv_autonomy.components.camera.newest import Newest
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.types import Frame, Intrinsics
 
 _REOPEN_DELAY_S = 1.0
+
+
+def capture_pipeline(intrinsics: Intrinsics, device: str, fps: int) -> str:
+    """Returns the pipeline for an HDMI capture card that sends MJPEG, at the size the camera is calibrated at.
+
+    A camera that needs another format or decoder gives GstreamerCamera its own pipeline instead.
+    """
+    return (
+        f"v4l2src device={device}"
+        f" ! image/jpeg,width={intrinsics.width},height={intrinsics.height},framerate={fps}/1"
+        " ! jpegdec ! videoconvert ! appsink drop=true sync=false"
+    )
 
 
 class GstreamerCamera(Camera):
@@ -30,8 +43,7 @@ class GstreamerCamera(Camera):
         self._thread: threading.Thread | None = None
         self._stopping = threading.Event()
         self._sequence = 0
-        self._newest: Frame | None = None
-        self._new_frame = asyncio.Event()
+        self._newest = Newest()
 
     async def start(self) -> None:
         if self._thread is not None:
@@ -47,20 +59,10 @@ class GstreamerCamera(Camera):
         self._stopping.set()
         await asyncio.to_thread(self._thread.join, 2.0)
         self._thread = None
-        self._newest = None
-        self._new_frame.clear()
+        self._newest.clear()
 
     async def latest(self, timeout: float | None = None) -> Frame | None:
-        if not self._new_frame.is_set():
-            waiting = asyncio.ensure_future(self._new_frame.wait())
-            try:
-                await asyncio.wait({waiting}, timeout=timeout)
-            finally:
-                waiting.cancel()
-            if not self._new_frame.is_set():
-                return None
-        self._new_frame.clear()
-        return self._newest
+        return await self._newest.take(timeout)
 
     def _capture_forever(self) -> None:
         while not self._stopping.is_set():
@@ -76,14 +78,11 @@ class GstreamerCamera(Camera):
             self._stopping.wait(_REOPEN_DELAY_S)
 
     def _on_frame(self, image: np.ndarray, captured: float) -> None:
-        if self._stopping.is_set():
-            return
         self._sequence += 1
-        self._newest = Frame(
+        self._newest.put(Frame(
             image=image,
             time=captured,
             pose=self._drone.pose(),
             intrinsics=self._intrinsics,
             sequence=self._sequence,
-        )
-        self._new_frame.set()
+        ))

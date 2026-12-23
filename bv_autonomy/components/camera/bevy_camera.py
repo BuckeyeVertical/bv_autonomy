@@ -6,23 +6,31 @@ import json
 import time
 from dataclasses import dataclass
 
-import cv2
 import numpy as np
 
 from bv_autonomy.components.camera.base import Camera
+from bv_autonomy.components.camera.newest import Newest
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.types import Frame, Intrinsics
 
-_MAX_HEADER_BYTES = 64 * 1024
-_MAX_FRAME_BYTES = 100 * 1024 * 1024
+BEVY_INTRINSICS = Intrinsics(
+    width=1920,
+    height=1080,
+    fx=1148.2004184838818,
+    fy=1148.2004184838818,
+    cx=960.0,
+    cy=540.0,
+    dist=np.zeros(5),
+)
+
 _RECONNECT_DELAY_S = 0.5
 
 
 @dataclass
 class BevyFrame(Frame):
-    """A frame with the label and box of each of the world's targets in it, or None if bv_bevy didn't send them."""
+    """A frame with the label and box of each of the world's targets in it."""
 
-    targets: list[tuple[str, tuple[float, float, float, float]]] | None = None
+    targets: list[tuple[str, tuple[float, float, float, float]]]
 
 
 class BevyCamera(Camera):
@@ -37,8 +45,7 @@ class BevyCamera(Camera):
         self._host = host
         self._port = port
         self._task: asyncio.Task | None = None
-        self._newest = None
-        self._new_frame = asyncio.Event()
+        self._newest = Newest()
 
     async def start(self) -> None:
         if self._task is None:
@@ -51,75 +58,44 @@ class BevyCamera(Camera):
         with contextlib.suppress(asyncio.CancelledError):
             await self._task
         self._task = None
-        self._newest = None
-        self._new_frame.clear()
+        self._newest.clear()
 
     async def latest(self, timeout: float | None = None) -> Frame | None:
-        if not self._new_frame.is_set():
-            waiting = asyncio.ensure_future(self._new_frame.wait())
-            try:
-                await asyncio.wait({waiting}, timeout=timeout)
-            finally:
-                waiting.cancel()
-            if not self._new_frame.is_set():
-                return None
-        self._new_frame.clear()
-        jpeg, header, pose, received = self._newest
-        image = await asyncio.to_thread(_decode, jpeg, header)
+        newest = await self._newest.take(timeout)
+        if newest is None:
+            return None
+        jpeg, header, pose, received = newest
         return BevyFrame(
-            image=image,
+            image=await asyncio.to_thread(_decode, jpeg),
             time=received,
             pose=pose,
             intrinsics=_intrinsics(header),
             sequence=header["sequence"],
-            targets=_targets(header),
+            targets=[(target["label"], tuple(target["box"])) for target in header["targets"]],
         )
 
     async def _receive_forever(self) -> None:
         while True:
-            try:
-                reader, writer = await asyncio.open_connection(
-                    self._host, self._port, limit=_MAX_HEADER_BYTES
-                )
-            except OSError:
-                await asyncio.sleep(_RECONNECT_DELAY_S)
-                continue
-            try:
-                while True:
-                    header = json.loads(await reader.readline())
-                    _check_header(header)
-                    jpeg = await reader.readexactly(header["data_length"])
-                    self._newest = (jpeg, header, self._drone.pose(), time.monotonic())
-                    self._new_frame.set()
-            except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-                pass
-            finally:
-                writer.close()
+            with contextlib.suppress(OSError, asyncio.IncompleteReadError):
+                await self._receive()
             await asyncio.sleep(_RECONNECT_DELAY_S)
 
-
-def _check_header(header: dict) -> None:
-    if header.get("schema") != "bv.camera_frame" or header.get("version") != 1:
-        raise ValueError("unsupported camera frame schema")
-    if header.get("encoding") != "jpeg":
-        raise ValueError("unsupported camera frame encoding")
-    if header.get("camera_model") != "pinhole":
-        raise ValueError("camera frame has no pinhole intrinsics")
-    if not 0 < header.get("data_length", 0) <= _MAX_FRAME_BYTES:
-        raise ValueError("invalid camera frame length")
-
-
-def _decode(jpeg: bytes, header: dict) -> np.ndarray:
-    image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if image is None or image.shape[:2] != (header["height"], header["width"]):
-        raise ValueError("camera frame JPEG doesn't match its header")
-    return image
+    async def _receive(self) -> None:
+        """Keeps the newest frame from one connection until it drops."""
+        reader, writer = await asyncio.open_connection(self._host, self._port)
+        try:
+            while True:
+                header = json.loads(await reader.readuntil())
+                jpeg = await reader.readexactly(header["data_length"])
+                self._newest.put((jpeg, header, self._drone.pose(), time.monotonic()))
+        finally:
+            writer.close()
 
 
-def _targets(header: dict) -> list[tuple[str, tuple[float, float, float, float]]] | None:
-    if "targets" not in header:
-        return None
-    return [(target["label"], tuple(target["box"])) for target in header["targets"]]
+def _decode(jpeg: bytes) -> np.ndarray:
+    import cv2
+
+    return cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
 
 
 def _intrinsics(header: dict) -> Intrinsics:

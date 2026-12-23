@@ -43,6 +43,9 @@ class StandInReceiver:
     def frames(self):
         return iter(self._frames.get, None)
 
+    def waiting(self):
+        return not self._frames.empty()
+
     def send(self, meta, width=16, height=12):
         self._frames.put(SimpleNamespace(image=np.zeros((height, width, 3), np.uint8), meta=meta))
 
@@ -90,8 +93,9 @@ def test_attitude_is_converted_to_roll_pitch_and_yaw(roll, pitch, yaw):
 async def test_only_the_newest_frame_is_kept_and_it_is_returned_once(camera, receivers):
     for sequence in (1, 2, 3):
         receivers[0].send(stamp(sequence))
-    while camera._newest is None or camera._newest.sequence < 3:
+    while receivers[0].waiting():
         await asyncio.sleep(0.001)
+    await asyncio.sleep(0.01)
     assert (await camera.latest(timeout=2)).sequence == 3
     assert await camera.latest(timeout=0.01) is None
 

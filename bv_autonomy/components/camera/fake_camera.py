@@ -7,11 +7,11 @@ import time
 import numpy as np
 
 from bv_autonomy.components.camera.base import Camera
+from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
+from bv_autonomy.components.camera.newest import Newest
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.components.platform.fake_world import Target, project
 from bv_autonomy.types import Frame, Intrinsics
-
-BEVY_INTRINSICS = Intrinsics(width=1920, height=1080, fx=1148.2004184838818, fy=1148.2004184838818, cx=960.0, cy=540.0, dist=np.zeros(5))
 
 
 class FakeCamera(Camera):
@@ -24,8 +24,7 @@ class FakeCamera(Camera):
         self._intrinsics = intrinsics
         self._period = 1.0 / fps
         self._sequence = 0
-        self._newest: Frame | None = None
-        self._new_frame = asyncio.Event()
+        self._newest = Newest()
         self._task: asyncio.Task | None = None
 
     async def start(self) -> None:
@@ -39,20 +38,10 @@ class FakeCamera(Camera):
         with contextlib.suppress(asyncio.CancelledError):
             await self._task
         self._task = None
-        self._newest = None
-        self._new_frame.clear()
+        self._newest.clear()
 
     async def latest(self, timeout: float | None = None) -> Frame | None:
-        if not self._new_frame.is_set():
-            waiting = asyncio.ensure_future(self._new_frame.wait())
-            try:
-                await asyncio.wait({waiting}, timeout=timeout)
-            finally:
-                waiting.cancel()
-            if not self._new_frame.is_set():
-                return None
-        self._new_frame.clear()
-        return self._newest
+        return await self._newest.take(timeout)
 
     async def _produce(self) -> None:
         while True:
@@ -64,6 +53,5 @@ class FakeCamera(Camera):
                     x1, y1, x2, y2 = (int(round(v)) for v in box)
                     image[y1:y2, x1:x2] = target.color_bgr
             self._sequence += 1
-            self._newest = Frame(image, time.monotonic(), pose, self._intrinsics, self._sequence)
-            self._new_frame.set()
+            self._newest.put(Frame(image, time.monotonic(), pose, self._intrinsics, self._sequence))
             await asyncio.sleep(self._period)

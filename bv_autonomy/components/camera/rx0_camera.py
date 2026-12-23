@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from bv_autonomy.components.camera.gstreamer_camera import GstreamerCamera
+from bv_autonomy.components.camera.gstreamer_camera import GstreamerCamera, capture_pipeline
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.types import Intrinsics
 
@@ -17,14 +17,6 @@ RX0_INTRINSICS = Intrinsics(
 )
 
 
-def rx0_pipeline(device: str = "/dev/video0", fps: int = 30) -> str:
-    return (
-        f"v4l2src device={device}"
-        f" ! image/jpeg,width={RX0_INTRINSICS.width},height={RX0_INTRINSICS.height},framerate={fps}/1"
-        " ! jpegdec ! videoconvert ! appsink drop=true sync=false"
-    )
-
-
 class Rx0Camera(GstreamerCamera):
     def __init__(self, drone: Drone, device: str = "/dev/video0", fps: int = 30):
-        super().__init__(drone, rx0_pipeline(device, fps), RX0_INTRINSICS)
+        super().__init__(drone, capture_pipeline(RX0_INTRINSICS, device, fps), RX0_INTRINSICS)

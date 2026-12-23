@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
+from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
 from bv_autonomy.components.drone import PilotTookOver
 from bv_autonomy.components.platform import FakePlatform, Platform
 from bv_autonomy.missions.suas2026 import MissionState, Site

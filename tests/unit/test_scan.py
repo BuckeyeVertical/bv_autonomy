@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
+from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
 from bv_autonomy.components.path_planner import SPathPlanner
 from bv_autonomy.missions.suas2026 import MissionState
 from bv_autonomy.missions.suas2026.suas2026 import (

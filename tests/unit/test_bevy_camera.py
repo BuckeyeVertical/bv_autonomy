@@ -17,7 +17,7 @@ def packet(sequence=1, **changes):
     jpeg = encoded.tobytes()
     header = dict(schema="bv.camera_frame", version=1, encoding="jpeg", camera_model="pinhole",
                   data_length=len(jpeg), width=16, height=12, sequence=sequence,
-                  fx=120, fy=130, cx=7, cy=5)
+                  fx=120, fy=130, cx=7, cy=5, targets=[])
     header.update(changes)
     return json.dumps(header).encode() + b"\n", jpeg
 
@@ -39,23 +39,21 @@ async def stream_camera(drone, monkeypatch):
         await camera.stop()
 
 
-async def test_fragmented_stream_keeps_only_latest_frame_and_capture_pose(stream_camera, drone, monkeypatch):
+async def test_only_the_newest_frame_is_returned_with_the_pose_it_arrived_at(stream_camera, drone, monkeypatch):
     camera, connections = stream_camera
     reader, writer = asyncio.StreamReader(), Mock()
     connections.put_nowait((reader, writer))
     first_header, first_jpeg = packet(1)
     second_header, second_jpeg = packet(2, targets=[{"label": "person", "box": [1.0, 2.0, 3.5, 4.0]}])
     reader.feed_data(first_header[:7])
-    await asyncio.sleep(0)
-    assert not camera._new_frame.is_set()
+    assert await camera.latest(timeout=0.01) is None
     reader.feed_data(first_header[7:] + first_jpeg + second_header + second_jpeg[:20])
-    await asyncio.wait_for(camera._new_frame.wait(), 2)
-    camera._new_frame.clear()
+    await asyncio.sleep(0.01)
     captured_pose = drone.pose()
     monkeypatch.setattr(drone, "pose", lambda: captured_pose)
     reader.feed_data(second_jpeg[20:])
-    await asyncio.wait_for(camera._new_frame.wait(), 2)
-    monkeypatch.setattr(drone, "pose", lambda: pytest.fail("pose must be captured on receipt, not decode"))
+    await asyncio.sleep(0.01)
+    monkeypatch.setattr(drone, "pose", lambda: pytest.fail("the pose is from when the frame arrived, not from decoding it"))
     result = await camera.latest(timeout=0)
     assert result.sequence == 2
     assert result.targets == [("person", (1.0, 2.0, 3.5, 4.0))]
@@ -69,41 +67,16 @@ async def test_fragmented_stream_keeps_only_latest_frame_and_capture_pose(stream
     writer.close.assert_called_once()
 
 
-@pytest.mark.parametrize("damage", ["invalid_json", "oversize", "truncated"])
-async def test_bad_stream_is_closed_and_camera_recovers_on_reconnect(stream_camera, damage):
+@pytest.mark.parametrize("cut", ["header", "image"])
+async def test_a_dropped_stream_is_closed_and_the_camera_reconnects(stream_camera, cut):
     camera, connections = stream_camera
-    broken, good = asyncio.StreamReader(), asyncio.StreamReader()
-    old_writer, new_writer = Mock(), Mock()
-    connections.put_nowait((broken, old_writer))
-    connections.put_nowait((good, new_writer))
+    dropped, good = asyncio.StreamReader(), asyncio.StreamReader()
+    old_writer = Mock()
+    connections.put_nowait((dropped, old_writer))
+    connections.put_nowait((good, Mock()))
     header, jpeg = packet()
-    if damage == "invalid_json":
-        broken.feed_data(b"{\n")
-    elif damage == "oversize":
-        broken.feed_data(packet(data_length=bevy._MAX_FRAME_BYTES + 1)[0])
-    else:
-        broken.feed_data(header + jpeg[:10])
-    broken.feed_eof()
+    dropped.feed_data(header[:10] if cut == "header" else header + jpeg[:10])
+    dropped.feed_eof()
     good.feed_data(header + jpeg)
-    result = await camera.latest(timeout=2)
-    assert result is not None and result.sequence == 1 and result.targets is None
+    assert (await camera.latest(timeout=2)).sequence == 1
     old_writer.close.assert_called_once()
-
-
-@pytest.mark.parametrize("damage", ["invalid_jpeg", "wrong_dimensions"])
-async def test_latest_rejects_bad_image_and_can_consume_next_frame(stream_camera, damage):
-    camera, connections = stream_camera
-    reader = asyncio.StreamReader()
-    connections.put_nowait((reader, Mock()))
-    if damage == "invalid_jpeg":
-        header, _ = packet(data_length=4)
-        reader.feed_data(header + b"junk")
-    else:
-        header, jpeg = packet(width=100)
-        reader.feed_data(header + jpeg)
-    with pytest.raises(ValueError, match="doesn't match"):
-        await camera.latest(timeout=2)
-    header, jpeg = packet(2)
-    reader.feed_data(header + jpeg)
-    result = await camera.latest(timeout=2)
-    assert result is not None and result.sequence == 2

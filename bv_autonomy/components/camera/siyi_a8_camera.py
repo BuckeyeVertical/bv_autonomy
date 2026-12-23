@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from bv_autonomy.components.camera.gstreamer_camera import GstreamerCamera
+from bv_autonomy.components.camera.gstreamer_camera import GstreamerCamera, capture_pipeline
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.types import Intrinsics
 
@@ -17,15 +17,6 @@ SIYI_A8_INTRINSICS = Intrinsics(
 )
 
 
-def siyi_a8_pipeline(device: str = "/dev/video0", fps: int = 30) -> str:
-    """Asks the capture card for the A8's own 1080p, since a larger size is only upscaled."""
-    return (
-        f"v4l2src device={device}"
-        f" ! image/jpeg,width={SIYI_A8_INTRINSICS.width},height={SIYI_A8_INTRINSICS.height},framerate={fps}/1"
-        " ! jpegdec ! videoconvert ! appsink drop=true sync=false"
-    )
-
-
 class SiyiA8Camera(GstreamerCamera):
     def __init__(self, drone: Drone, device: str = "/dev/video0", fps: int = 30):
-        super().__init__(drone, siyi_a8_pipeline(device, fps), SIYI_A8_INTRINSICS)
+        super().__init__(drone, capture_pipeline(SIYI_A8_INTRINSICS, device, fps), SIYI_A8_INTRINSICS)

@@ -1,7 +1,7 @@
 import pytest
 
 from bv_autonomy.components.camera import BevyCamera, FakeCamera, LinkCamera, Rx0Camera, SiyiA8Camera
-from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
+from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
 from bv_autonomy.components.camera.rx0_camera import RX0_INTRINSICS
 from bv_autonomy.components.camera.siyi_a8_camera import SIYI_A8_INTRINSICS
 from bv_autonomy.components.drone import MavsdkDrone
