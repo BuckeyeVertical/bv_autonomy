@@ -46,11 +46,16 @@ class FakeDetector(Detector):
             x, y, size = self._random.uniform(0, width), self._random.uniform(0, height), min(width, height) * 0.03
             box = (max(0.0, x - size), max(0.0, y - size), min(width, x + size), min(height, y + size))
             detections.append(Detection(self._false_label, self._confidence, box, frame))
-        for target in self._targets:
-            box = project(target, frame.pose, frame.intrinsics, width, height)
-            if box is None or self._random.random() < self._miss_rate:
+        for label, box in self._in_view(frame):
+            if self._random.random() < self._miss_rate:
                 continue
             if self._noise:
                 box = tuple(v + self._random.gauss(0.0, self._noise) for v in box)
-            detections.append(Detection(target.label, self._confidence, box, frame))
+            detections.append(Detection(label, self._confidence, box, frame))
         return detections
+
+    def _in_view(self, frame: Frame) -> list[tuple[str, tuple[float, float, float, float]]]:
+        """Returns the label and box of each target in the frame."""
+        height, width = frame.image.shape[:2]
+        boxes = ((t.label, project(t, frame.pose, frame.intrinsics, width, height)) for t in self._targets)
+        return [(label, box) for label, box in boxes if box is not None]

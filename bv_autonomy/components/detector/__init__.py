@@ -1,7 +1,8 @@
 from .base import Detector
+from .bevy_detector import BevyDetector
 from .fake_detector import FakeDetector
 
-__all__ = ["Detector", "DfineDetector", "FakeDetector", "LtdetrDetector", "TensorrtDetector"]
+__all__ = ["BevyDetector", "Detector", "DfineDetector", "FakeDetector", "LtdetrDetector", "TensorrtDetector"]
 
 
 def __getattr__(name: str):

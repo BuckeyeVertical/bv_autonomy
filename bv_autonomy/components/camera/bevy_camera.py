@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import time
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -15,6 +16,13 @@ from bv_autonomy.types import Frame, Intrinsics
 _MAX_HEADER_BYTES = 64 * 1024
 _MAX_FRAME_BYTES = 100 * 1024 * 1024
 _RECONNECT_DELAY_S = 0.5
+
+
+@dataclass
+class BevyFrame(Frame):
+    """A frame with the label and box of each of the world's targets in it, or None if bv_bevy didn't send them."""
+
+    targets: list[tuple[str, tuple[float, float, float, float]]] | None = None
 
 
 class BevyCamera(Camera):
@@ -58,12 +66,13 @@ class BevyCamera(Camera):
         self._new_frame.clear()
         jpeg, header, pose, received = self._newest
         image = await asyncio.to_thread(_decode, jpeg, header)
-        return Frame(
+        return BevyFrame(
             image=image,
             time=received,
             pose=pose,
             intrinsics=_intrinsics(header),
             sequence=header["sequence"],
+            targets=_targets(header),
         )
 
     async def _receive_forever(self) -> None:
@@ -105,6 +114,12 @@ def _decode(jpeg: bytes, header: dict) -> np.ndarray:
     if image is None or image.shape[:2] != (header["height"], header["width"]):
         raise ValueError("camera frame JPEG doesn't match its header")
     return image
+
+
+def _targets(header: dict) -> list[tuple[str, tuple[float, float, float, float]]] | None:
+    if "targets" not in header:
+        return None
+    return [(target["label"], tuple(target["box"])) for target in header["targets"]]
 
 
 def _intrinsics(header: dict) -> Intrinsics:

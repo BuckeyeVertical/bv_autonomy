@@ -44,7 +44,7 @@ async def test_fragmented_stream_keeps_only_latest_frame_and_capture_pose(stream
     reader, writer = asyncio.StreamReader(), Mock()
     connections.put_nowait((reader, writer))
     first_header, first_jpeg = packet(1)
-    second_header, second_jpeg = packet(2)
+    second_header, second_jpeg = packet(2, targets=[{"label": "person", "box": [1.0, 2.0, 3.5, 4.0]}])
     reader.feed_data(first_header[:7])
     await asyncio.sleep(0)
     assert not camera._new_frame.is_set()
@@ -58,6 +58,7 @@ async def test_fragmented_stream_keeps_only_latest_frame_and_capture_pose(stream
     monkeypatch.setattr(drone, "pose", lambda: pytest.fail("pose must be captured on receipt, not decode"))
     result = await camera.latest(timeout=0)
     assert result.sequence == 2
+    assert result.targets == [("person", (1.0, 2.0, 3.5, 4.0))]
     assert result.pose is captured_pose
     assert result.image.shape == (12, 16, 3)
     assert result.image[0, 0] == pytest.approx((10, 20, 30), abs=2)
@@ -85,7 +86,7 @@ async def test_bad_stream_is_closed_and_camera_recovers_on_reconnect(stream_came
     broken.feed_eof()
     good.feed_data(header + jpeg)
     result = await camera.latest(timeout=2)
-    assert result is not None and result.sequence == 1
+    assert result is not None and result.sequence == 1 and result.targets is None
     old_writer.close.assert_called_once()
 
 
