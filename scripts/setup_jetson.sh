@@ -2,7 +2,7 @@
 set -euo pipefail
 
 TORCH_INDEX="https://pypi.jetson-ai-lab.io/jp6/cu126"
-EXTRAS="dev,ltdetr,localizer,mavsdk,stitcher,gcs,terrain"
+EXTRAS="dev,dfine,ltdetr,localizer,mavsdk,stitcher,gcs,terrain"
 SYSTEM_CV2="/usr/lib/python3.10/dist-packages/cv2"
 
 cd "$(dirname "$0")/.."
@@ -67,7 +67,7 @@ step "checks"
 "$PY" -c "import torch; assert torch.cuda.is_available(), 'torch has no CUDA'; print('torch', torch.__version__, 'on', torch.cuda.get_device_name(0))"
 "$PY" -c "import cv2; assert 'GStreamer: YES' in ' '.join(cv2.getBuildInformation().split()), 'OpenCV has no GStreamer'; print('OpenCV', cv2.__version__, 'with GStreamer')"
 "$PY" -c "import numpy; assert numpy.__version__ < '2', 'numpy 2 breaks the Jetson builds'; print('numpy', numpy.__version__)"
-"$PY" -c "import bv_autonomy, lightly_train, mavsdk, aiohttp, piexif, rasterio, geographiclib, scipy; print('extras import')"
+"$PY" -c "import bv_autonomy, lightly_train, transformers, mavsdk, aiohttp, piexif, rasterio, geographiclib, scipy; print('extras import')"
 
 step "still to do by hand"
 id -nG | grep -qw dialout || echo "- add yourself to dialout for the Pixhawk: sudo usermod -aG dialout \$USER, then log out and in"

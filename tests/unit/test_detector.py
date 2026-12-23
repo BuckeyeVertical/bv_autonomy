@@ -15,7 +15,7 @@ def model_loader(tmp_path, monkeypatch):
     weights.write_bytes(b"test checkpoint")
     loader = Mock(return_value=SimpleNamespace(classes={0: "person", 1: "tent", 2: "marker"}))
     monkeypatch.setattr(ltdetr, "_load", loader)
-    monkeypatch.setattr(ltdetr, "_free_gpu_memory", lambda: None)
+    monkeypatch.setattr(ltdetr, "free_gpu_memory", lambda: None)
     return weights, loader
 
 
@@ -52,7 +52,7 @@ async def test_stop_waits_for_inference_and_restart_loads_again(model_loader, fr
         return [], [], []
 
     monkeypatch.setattr(ltdetr, "_predict", predict)
-    monkeypatch.setattr(ltdetr, "_free_gpu_memory", freed.set)
+    monkeypatch.setattr(ltdetr, "free_gpu_memory", freed.set)
     await detector.start()
     await detector.start()
     loader.assert_called_once()

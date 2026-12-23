@@ -12,7 +12,7 @@ from mavsdk.asyncio import ComponentType, Configuration, Mavsdk
 from mavsdk.asyncio.plugins.telemetry import TelemetryAsync
 
 from bv_autonomy import paths
-from bv_autonomy.components.detector import LtdetrDetector
+from bv_autonomy.components.detector import DfineDetector, LtdetrDetector
 from bv_autonomy.components.drone import FakeDrone
 from bv_autonomy.components.drone.mavsdk_drone import _forward_mavsdk_log
 from bv_autonomy.components.platform import CompDronePlatform, SimPlatform, X650Platform
@@ -20,6 +20,10 @@ from bv_autonomy.missions.suas2026.suas2026 import DETECTION_THRESHOLDS
 from bv_autonomy.types import Waypoint
 
 PLATFORMS = {"comp_drone": CompDronePlatform, "x650": X650Platform, "sim": SimPlatform}
+DETECTORS = {
+    "ltdetr": lambda: LtdetrDetector(thresholds=DETECTION_THRESHOLDS),
+    "dfine": DfineDetector,
+}
 WINDOW_MAX = (1280, 720)
 OPENCV_LOG_ERROR = 2
 
@@ -37,6 +41,8 @@ def pytest_addoption(parser):
                      help="which aircraft to check, or sim for bv_bevy's simulator")
     parser.addoption("--offboard", action="store_true",
                      help="check an aircraft from a computer on the ground, with PX4 and the video over the radio")
+    parser.addoption("--detector", choices=list(DETECTORS), default="ltdetr",
+                     help="which detector to check; the missions use ltdetr")
     parser.addoption("--image", help="an image for the detector to run on instead of a camera frame")
     parser.addoption("--no-show", action="store_true", help="save images without opening a window")
 
@@ -75,9 +81,9 @@ async def camera(platform, monkeypatch):
 
 
 @pytest_asyncio.fixture
-async def detector():
-    """The detector the mission uses, with its thresholds, loaded."""
-    detector = LtdetrDetector(thresholds=DETECTION_THRESHOLDS)
+async def detector(pytestconfig):
+    """The detector to check, by default the missions' with its thresholds, loaded."""
+    detector = DETECTORS[pytestconfig.getoption("--detector")]()
     await detector.start()
     yield detector
     await detector.stop()

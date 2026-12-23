@@ -12,14 +12,14 @@ BOX_BGR = (84, 220, 64)
 
 @pytest.mark.skipif("config.getoption('--image')", reason="--image given")
 async def test_detects_camera_frame(detector, camera, show):
-    """Runs the mission's detector on one frame from the platform's camera."""
+    """Runs the detector on one frame from the platform's camera."""
     frame = await camera.latest(timeout=FRAME_TIMEOUT_S)
     assert frame is not None, f"no frame within {FRAME_TIMEOUT_S:.0f} s"
     await detect_and_show(detector, frame, show)
 
 
 async def test_detects_image(detector, pytestconfig, show):
-    """Runs the mission's detector on the image given with --image, with no drone or camera."""
+    """Runs the detector on the image given with --image, with no drone or camera."""
     path = pytestconfig.getoption("--image")
     if path is None:
         pytest.skip("no --image given")

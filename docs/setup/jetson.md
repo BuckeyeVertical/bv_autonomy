@@ -48,7 +48,7 @@ Log out and back in.
 The weights, terrain maps and dashboard aren't in git. From the laptop's `BuckeyeVertical` folder:
 
 ```bash
-scp bv_autonomy/models/ltdetr.pt jetson:~/BuckeyeVertical/bv_autonomy/models/
+scp bv_autonomy/models/{ltdetr.pt,dfine.pth} jetson:~/BuckeyeVertical/bv_autonomy/models/
 scp bv_autonomy/terrain_maps/*.tif jetson:~/BuckeyeVertical/bv_autonomy/terrain_maps/
 ssh jetson mkdir -p BuckeyeVertical/bv_gcs/web
 scp -r bv_gcs/web/dist jetson:~/BuckeyeVertical/bv_gcs/web/

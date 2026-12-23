@@ -13,12 +13,13 @@ Run one check by naming its file:
 | --- | --- | --- |
 | `test_pixhawk_hardware.py` | Connects and prints battery, attitude and flight mode, then waits up to 60 s for a 3D GPS fix. Never arms. | Pixhawk, GPS outdoors |
 | `test_camera_hardware.py` | Grabs a frame, checks its size and frame rate, and shows it. | Camera |
-| `test_detector_hardware.py` | Runs the mission's detector on one camera frame and shows the detections. | Camera, model weights |
+| `test_detector_hardware.py` | Runs a detector on one camera frame and shows the detections. | Camera, model weights |
 
 ## Options
 
 - `--platform comp_drone|x650|sim`: which aircraft, or bv_bevy. Defaults to `comp_drone`.
 - `--offboard`: check `comp_drone` or `x650` from a computer on the ground, over the radio.
+- `--detector ltdetr|dfine`: which detector. Defaults to `ltdetr`, the one the missions use.
 - `--image photo.jpg`: run the detector on an image instead of the camera.
 - `--no-show`: don't open a window.
 - `-s`: print what each check found, even when it passes.

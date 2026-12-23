@@ -1,13 +1,13 @@
 """Detector using a LightlyTrain LT-DETR checkpoint, as in bv_core's MLDetector."""
 
 import asyncio
-import gc
 from pathlib import Path
 
 import numpy as np
 
 from bv_autonomy import paths
 from bv_autonomy.components.detector.base import Detector
+from bv_autonomy.components.detector.gpu import free_gpu_memory
 from bv_autonomy.types import Detection, Frame
 
 
@@ -52,7 +52,7 @@ class LtdetrDetector(Detector):
     async def stop(self) -> None:
         async with self._lock:
             self._model = None
-            await asyncio.to_thread(_free_gpu_memory)
+            await asyncio.to_thread(free_gpu_memory)
 
     async def detect(self, frame: Frame) -> list[Detection]:
         async with self._lock:
@@ -97,15 +97,3 @@ def _to_numpy(value, dtype) -> np.ndarray:
     if hasattr(value, "detach"):
         value = value.detach().cpu().numpy()
     return np.asarray(value, dtype=dtype)
-
-
-def _free_gpu_memory() -> None:
-    gc.collect()
-    try:
-        import torch
-    except ImportError:
-        return
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-    elif torch.backends.mps.is_available():
-        torch.mps.empty_cache()

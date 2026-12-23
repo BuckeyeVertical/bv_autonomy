@@ -348,6 +348,12 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+dfine = [
+    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "transformers", version = "5.20.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "transformers", version = "5.22.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
 gcs = [
     { name = "aiohttp" },
 ]
@@ -391,8 +397,10 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'" },
     { name = "rasterio", marker = "extra == 'terrain'" },
     { name = "scipy", marker = "extra == 'localizer'" },
+    { name = "torch", marker = "extra == 'dfine'" },
+    { name = "transformers", marker = "extra == 'dfine'", specifier = ">=5.20" },
 ]
-provides-extras = ["dev", "opencv", "ltdetr", "localizer", "mavsdk", "stitcher", "gcs", "link", "terrain"]
+provides-extras = ["dev", "opencv", "dfine", "ltdetr", "localizer", "mavsdk", "stitcher", "gcs", "link", "terrain"]
 
 [[package]]
 name = "bv-link"

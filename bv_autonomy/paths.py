@@ -15,6 +15,7 @@ GCS_WEB_DIST = WORKSPACE_DIR / "bv_gcs" / "web" / "dist"
 
 MODELS_DIR = REPO_DIR / "models"
 LTDETR_WEIGHTS = MODELS_DIR / "ltdetr.pt"
+DFINE_WEIGHTS = MODELS_DIR / "dfine.pth"
 
 TERRAIN_MAPS_DIR = REPO_DIR / "terrain_maps"
 SUAS2026_DEM = TERRAIN_MAPS_DIR / "suas2026.tif"
