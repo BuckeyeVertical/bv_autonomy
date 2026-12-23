@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from bv_autonomy import paths
-from bv_autonomy.components.detector import LtdetrDetector
+from bv_autonomy.components.detector import Detector
 from bv_autonomy.components.gcs import BvGcs, NullGcs
 from bv_autonomy.components.gcs.crop import annotated_crop
 from bv_autonomy.components.localizer import GimbalNadirLocalizer
@@ -41,7 +41,6 @@ PAYLOAD_SLOT = "bottle"
 
 HIKER = "person"
 CLASS_IDS = {HIKER: 0}
-DETECTION_THRESHOLDS = {HIKER: 0.5}
 
 CONFIRM_HITS = 3
 CONFIRM_FRAMES = 5
@@ -122,13 +121,13 @@ class Suas2027(Mission):
     area first and then delivers to the target it saw most often.
     """
 
-    def __init__(self, state: MissionState, platform: Platform, use_gcs: bool = True):
+    def __init__(self, state: MissionState, platform: Platform, detector: Detector, use_gcs: bool = True):
         self.state = state
         self.platform = platform
         self.drone = platform.drone
         self.camera = platform.camera
         self.payload = platform.payload
-        self.detector = LtdetrDetector(thresholds=DETECTION_THRESHOLDS)
+        self.detector = detector
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2027_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
         self.gcs = BvGcs(drone=self.drone, class_ids=CLASS_IDS) if use_gcs else NullGcs()
@@ -177,7 +176,7 @@ class Suas2027(Mission):
             self.stitcher.resume(self.state.stitching)
         started = time.monotonic()
         await self.detector.start()
-        log.info("detector loaded in %.0f s", time.monotonic() - started)
+        log.info("%s loaded in %.0f s", type(self.detector).__name__, time.monotonic() - started)
         await self.gcs.start()
         self.preflight_checks(resuming)
         log.info("preflight checks passed")

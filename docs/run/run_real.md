@@ -61,6 +61,8 @@ Set `SITE` in `bv_autonomy/missions/suas2027/__main__.py`, then name the aircraf
 .venv/bin/python -m bv_autonomy.missions.suas2027 --lap a --platform comp_drone
 ```
 
+It finds the hiker with LT-DETR. Add `--detector dfine` or `--detector tensorrt` to use another.
+
 Add `--offboard` to run it on a computer on the ground, with PX4 and the video over the radio. The drone
 has to be running [bv_link](https://github.com/BuckeyeVertical/bv_link), sending to this computer. Set the
 computer up once:

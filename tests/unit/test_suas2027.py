@@ -1,11 +1,15 @@
 import asyncio
+import runpy
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from bv_autonomy import paths
 from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
-from bv_autonomy.components.detector import FakeDetector
+from bv_autonomy.components.detector import (
+    BevyDetector, DfineDetector, FakeDetector, LtdetrDetector, TensorrtDetector,
+)
 from bv_autonomy.components.drone import PilotTookOver
 from bv_autonomy.components.gcs import BvGcs, NullGcs
 from bv_autonomy.components.platform import FakePlatform
@@ -13,7 +17,7 @@ from bv_autonomy.components.platform.fake_world import Target
 from bv_autonomy.components.stitcher import FakeStitcher
 from bv_autonomy.missions.base import fly_until
 from bv_autonomy.missions.confirmation import Sighting, distance_m
-from bv_autonomy.missions.suas2027 import MissionState, Site, Suas2027
+from bv_autonomy.missions.suas2027 import MissionState, Site, Suas2027, sites
 from bv_autonomy.missions.suas2027.suas2027 import (
     DELIVER_ALT, DELIVER_TOLERANCE, LAP_COUNT, LAP_SPEED, LAP_TOLERANCE, PAYLOAD_SLOT, SCAN_SPEED, SCAN_TOLERANCE,
     TRANSIT_SPEED,
@@ -39,8 +43,7 @@ def make_mission(drone, gcs, targets, tmp_path):
     small = Intrinsics(width=100, height=100, fx=100, fy=100, cx=50, cy=50, dist=np.zeros(5))
 
     def make(state, use_gcs=True):
-        mission = Suas2027(state, FakePlatform(drone, targets, small, fps=50), use_gcs)
-        mission.detector = FakeDetector(targets)
+        mission = Suas2027(state, FakePlatform(drone, targets, small, fps=50), FakeDetector(targets), use_gcs)
         mission.stitcher = FakeStitcher(tmp_path / "map", keep_every=1)
         mission.gcs = gcs
         return mission
@@ -135,10 +138,11 @@ async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027,
     old_log.parent.mkdir(parents=True)
     old_log.write_text("")
     calls = []
+    detector = FakeDetector([])
 
     class StandInMission:
-        def __init__(self, state, platform, use_gcs):
-            assert use_gcs is gcs_on
+        def __init__(self, state, platform, picked, use_gcs):
+            assert picked is detector and use_gcs is gcs_on
             assert state == MissionState.load() == (
                 saved if resume else MissionState.new(site_2027, "b", platform.intrinsics))
 
@@ -155,9 +159,41 @@ async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027,
     monkeypatch.setattr("builtins.input", lambda prompt="": "y")
     monkeypatch.setattr(entry, "SITE", site_2027)
     monkeypatch.setattr(entry, "Suas2027", StandInMission)
-    await entry.main(FakePlatform(drone), lap=None if resume else "b", resume=resume, use_gcs=gcs_on)
+    await entry.main(FakePlatform(drone), detector, lap=None if resume else "b", resume=resume, use_gcs=gcs_on)
     assert calls == ["connected", "started", "disconnected"]
     assert old_log.exists() is resume
+
+
+def test_every_detector_can_be_picked_by_name():
+    from bv_autonomy.missions.suas2027.detectors import DETECTORS
+
+    assert {name: type(build()) for name, build in DETECTORS.items()} == {
+        "fake": BevyDetector, "ltdetr": LtdetrDetector, "dfine": DfineDetector, "tensorrt": TensorrtDetector}
+
+
+@pytest.mark.parametrize("options, picked", [
+    ([], BevyDetector),
+    (["--detector", "dfine"], DfineDetector),
+    (["--platform", "x650"], LtdetrDetector),
+    (["--platform", "comp_drone", "--detector", "tensorrt"], TensorrtDetector),
+    (["--platform", "x650", "--detector", "fake"], None),
+])
+def test_the_detector_follows_the_platform_unless_one_is_named(monkeypatch, options, picked):
+    launched = []
+
+    def run(main):
+        launched.append(type(main.cr_frame.f_locals["detector"]))
+        main.close()
+
+    monkeypatch.setattr(asyncio, "run", run)
+    monkeypatch.setattr("sys.argv", ["suas2027", "--lap", "a", *options])
+    launch = Path(sites.__file__).with_name("__main__.py")
+    if picked is None:
+        with pytest.raises(SystemExit):
+            runpy.run_path(str(launch), run_name="__main__")
+    else:
+        runpy.run_path(str(launch), run_name="__main__")
+        assert launched == [picked]
 
 
 async def test_a_pilot_takeover_stops_the_mission_and_keeps_the_lap(make_mission, drone, gcs, lap):
@@ -506,7 +542,7 @@ async def test_sightings_of_a_declined_target_leave_it_and_its_neighbor_alone(mi
 
 @pytest.mark.parametrize("use_gcs,expected", [(True, BvGcs), (False, NullGcs)])
 def test_the_dashboard_only_runs_with_the_gcs_on(drone, scan, use_gcs, expected):
-    assert type(Suas2027(scan, FakePlatform(drone), use_gcs).gcs) is expected
+    assert type(Suas2027(scan, FakePlatform(drone), FakeDetector([]), use_gcs).gcs) is expected
 
 
 async def test_with_the_gcs_off_the_whole_scan_is_flown_before_delivering(make_mission, drone, gcs, targets, scan):

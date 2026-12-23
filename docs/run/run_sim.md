@@ -38,6 +38,12 @@ averaged into the position it delivers to. After the scan the drone holds until 
 Add `--no-gcs` to fly without the dashboard. It then scans the whole area before delivering to the
 target it saw most often. Add it again when resuming.
 
+By default it finds the hiker with a fake detector, which gets the hiker's box in each picture from Bevy,
+takes as long as the TensorRT engine on the Jetson, and sometimes misses or reports something false. To run
+a real model on the simulator's camera instead, add `--detector dfine` or `--detector ltdetr`. Both look at
+the whole frame at once, so from the scan height the hiker is too small for them to find, and on a Mac their
+timing doesn't match the Jetson's.
+
 Resuming it with `--resume` starts the lap it was on again. Its outputs are in `output/suas2027/`.
 
 Type `y` when it asks `Start the mission? [y/N]`.
