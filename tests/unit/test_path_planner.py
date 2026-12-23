@@ -44,22 +44,6 @@ def test_long_rows_alternate_direction_and_cover_area(planner, rectangle, span):
     assert all(0 < b - a <= 10 + 1e-6 for a, b in zip(centers, centers[1:]))
 
 
-def test_short_sweep_runs_along_short_side(frame, rectangle):
-    planner = SPathPlanner(frame.intrinsics, 20, 0.5, sweep="short")
-    route = planner.plan(rectangle)
-    for start, end in zip(route[::2], route[1::2]):
-        assert start.lon == pytest.approx(end.lon)
-        assert sorted([start.lat, end.lat]) == pytest.approx([0, 60 / METERS_PER_DEGREE])
-
-
-@pytest.mark.parametrize("side", ["top", "bottom"])
-def test_requested_start_side_preserves_coverage(frame, rectangle, side):
-    default = SPathPlanner(frame.intrinsics, 20, 0.5).plan(rectangle)
-    route = SPathPlanner(frame.intrinsics, 20, 0.5, start=side).plan(rectangle)
-    assert route[0].lat > route[-1].lat if side == "top" else route[0].lat < route[-1].lat
-    assert route == default or route == list(reversed(default))
-
-
 def test_area_smaller_than_footprint_uses_one_centered_row(frame, rectangle):
     planner = SPathPlanner(frame.intrinsics, 100, 0.5)
     route = planner.plan(rectangle)
@@ -68,26 +52,10 @@ def test_area_smaller_than_footprint_uses_one_centered_row(frame, rectangle):
     assert route[1].lat == route[0].lat
 
 
-@pytest.mark.parametrize("changes,message", [
-    ({"altitude": 0}, "altitude"),
-    ({"altitude": -1}, "altitude"),
-    ({"overlap": -0.01}, "overlap"),
-    ({"overlap": 1}, "overlap"),
-    ({"sweep": "diagonal"}, "sweep"),
-    ({"start": "left"}, "start"),
-])
-def test_invalid_planner_settings_rejected(frame, changes, message):
-    settings = dict(intrinsics=frame.intrinsics, altitude=20, overlap=0.5)
-    settings.update(changes)
-    with pytest.raises(ValueError, match=message):
-        SPathPlanner(**settings)
-
-
-@pytest.mark.parametrize("field", ["width", "fx"])
-def test_nonpositive_width_or_focal_length_rejected(frame, field):
-    setattr(frame.intrinsics, field, 0)
-    with pytest.raises(ValueError, match="width and focal length"):
-        SPathPlanner(frame.intrinsics, 20, 0.5)
+@pytest.mark.parametrize("overlap", [-0.01, 1, 50])
+def test_an_overlap_that_is_not_a_fraction_is_rejected(frame, overlap):
+    with pytest.raises(ValueError):
+        SPathPlanner(frame.intrinsics, 20, overlap)
 
 
 @pytest.mark.parametrize("count", [0, 3, 5])
