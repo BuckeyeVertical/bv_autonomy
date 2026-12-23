@@ -12,6 +12,7 @@ localizer = ["geographiclib", "scipy"]
 mavsdk = ["mavsdk>=4"]
 stitcher = ["piexif"]
 gcs = ["aiohttp"]
+link = ["bv_link @ git+https://github.com/BuckeyeVertical/bv_link.git"]
 terrain = ["rasterio"]
 
 [tool.pytest.ini_options]

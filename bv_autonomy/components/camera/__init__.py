@@ -1,7 +1,7 @@
 from .base import Camera
 from .fake_camera import FakeCamera
 
-__all__ = ["Camera", "FakeCamera", "BevyCamera", "GstreamerCamera", "Rx0Camera", "SiyiA8Camera"]
+__all__ = ["Camera", "FakeCamera", "BevyCamera", "GstreamerCamera", "LinkCamera", "Rx0Camera", "SiyiA8Camera"]
 
 
 def __getattr__(name: str):
@@ -13,6 +13,10 @@ def __getattr__(name: str):
         from .gstreamer_camera import GstreamerCamera
 
         return GstreamerCamera
+    if name == "LinkCamera":
+        from .link_camera import LinkCamera
+
+        return LinkCamera
     if name == "Rx0Camera":
         from .rx0_camera import Rx0Camera
 
