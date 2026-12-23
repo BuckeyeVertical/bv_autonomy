@@ -1,7 +1,7 @@
 # Running a mission in the simulator
 
-The SUAS 2026 mission flies the laps, scans the search area, delivers to each target the
-operator approves, then returns home and builds the map.
+A mission flies the laps, scans the search area, delivers to the targets the operator approves,
+then returns home and builds the map.
 
 ## 1. Start the simulator
 
@@ -25,7 +25,13 @@ From `bv_autonomy`:
 uv run python -m bv_autonomy.missions.suas2026
 ```
 
-For SUAS 2027, name the version of the lap to fly from `bv_autonomy/missions/suas2027/sites.py`:
+Type `y` when it asks `Start the mission? [y/N]`.
+
+Open the dashboard at http://localhost:8765 to follow the flight and approve targets.
+
+## SUAS 2027
+
+Name the version of the lap to fly from `bv_autonomy/missions/suas2027/sites.py`:
 
 ```bash
 uv run python -m bv_autonomy.missions.suas2027 --lap a
@@ -45,10 +51,6 @@ the whole frame at once, so from the scan height the hiker is too small for them
 timing doesn't match the Jetson's.
 
 Resuming it with `--resume` starts the lap it was on again. Its outputs are in `output/suas2027/`.
-
-Type `y` when it asks `Start the mission? [y/N]`.
-
-Open the dashboard at http://localhost:8765 to follow the flight and approve targets.
 
 ## Stopping and resuming
 
