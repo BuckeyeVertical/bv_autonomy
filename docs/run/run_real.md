@@ -53,6 +53,28 @@ anything else exits without arming.
 
 Open the dashboard at `http://<jetson-ip>:8765` to follow the flight and approve targets.
 
+## SUAS 2027
+
+Set `SITE` in `bv_autonomy/missions/suas2027/__main__.py`, then name the aircraft when you run it:
+
+```bash
+.venv/bin/python -m bv_autonomy.missions.suas2027 --lap a --platform comp_drone
+```
+
+Add `--offboard` to run it on a computer on the ground, with PX4 and the video over the radio. The drone
+has to be running [bv_link](https://github.com/BuckeyeVertical/bv_link), sending to this computer. Set the
+computer up once:
+
+```bash
+sudo apt install python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-bad
+uv pip install -e ".[link]"
+```
+
+Then check the video and the radio with the hardware tests, adding `--offboard` to them too.
+
+Those commands are for a Jetson set up with the script. On another computer, install GStreamer, run
+`uv pip install pygobject`, and pass `LinkCamera` the `SOFTWARE_DECODER` in the aircraft's platform.
+
 ## Stopping and resuming
 
 Press Ctrl-C to stop. The drone holds where it is.

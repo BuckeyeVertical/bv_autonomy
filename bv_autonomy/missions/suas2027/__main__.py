@@ -2,11 +2,12 @@ import argparse
 import asyncio
 
 from bv_autonomy import paths
-from bv_autonomy.components.platform import Platform, SimPlatform
+from bv_autonomy.components.platform import CompDronePlatform, Platform, SimPlatform, X650Platform
 from bv_autonomy.missions.base import confirm, start_logging
 from bv_autonomy.missions.suas2027 import MissionState, Suas2027, sites
 
 SITE = sites.SIM
+PLATFORMS = {"sim": SimPlatform, "x650": X650Platform, "comp_drone": CompDronePlatform}
 
 
 async def main(platform: Platform, lap: str | None, resume: bool, use_gcs: bool):
@@ -33,5 +34,11 @@ if __name__ == "__main__":
     choice.add_argument("--resume", action="store_true", help="carry on from the start of the lap the last run was on")
     parser.add_argument("--no-gcs", action="store_true",
                         help="fly without the dashboard, delivering to the target seen most often")
+    parser.add_argument("--platform", choices=PLATFORMS, default="sim", help="what to fly, the simulator by default")
+    parser.add_argument("--offboard", action="store_true",
+                        help="run on a computer on the ground instead of on the aircraft")
     args = parser.parse_args()
-    asyncio.run(main(SimPlatform(), args.lap, args.resume, use_gcs=not args.no_gcs))
+    if args.offboard and args.platform == "sim":
+        parser.error("--offboard needs --platform x650 or comp_drone")
+    platform = PLATFORMS[args.platform](offboard=True) if args.offboard else PLATFORMS[args.platform]()
+    asyncio.run(main(platform, args.lap, args.resume, use_gcs=not args.no_gcs))

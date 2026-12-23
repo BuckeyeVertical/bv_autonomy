@@ -35,13 +35,16 @@ def pytest_configure(config):
 def pytest_addoption(parser):
     parser.addoption("--platform", choices=list(PLATFORMS), default="comp_drone",
                      help="which aircraft to check, or sim for bv_bevy's simulator")
+    parser.addoption("--offboard", action="store_true",
+                     help="check an aircraft from a computer on the ground, with PX4 and the video over the radio")
     parser.addoption("--image", help="an image for the detector to run on instead of a camera frame")
     parser.addoption("--no-show", action="store_true", help="save images without opening a window")
 
 
 @pytest.fixture
 def platform(pytestconfig):
-    return PLATFORMS[pytestconfig.getoption("--platform")]()
+    build = PLATFORMS[pytestconfig.getoption("--platform")]
+    return build(offboard=True) if pytestconfig.getoption("--offboard") else build()
 
 
 @pytest_asyncio.fixture

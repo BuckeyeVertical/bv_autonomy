@@ -18,6 +18,7 @@ Run one check by naming its file:
 ## Options
 
 - `--platform comp_drone|x650|sim`: which aircraft, or bv_bevy. Defaults to `comp_drone`.
+- `--offboard`: check `comp_drone` or `x650` from a computer on the ground, over the radio.
 - `--image photo.jpg`: run the detector on an image instead of the camera.
 - `--no-show`: don't open a window.
 - `-s`: print what each check found, even when it passes.

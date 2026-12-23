@@ -9,6 +9,9 @@ from bv_autonomy.types import Intrinsics
 
 log = logging.getLogger(__name__)
 
+ONBOARD_ADDRESS = "serial:///dev/ttyTHS1:921600"
+GROUND_ADDRESS = "udpin://0.0.0.0:14550"
+
 
 async def stop_all(*stops: Callable[[], Awaitable[None]]) -> None:
     """Runs each stop in order, carrying on past any that fail, then raises the first failure after logging each."""

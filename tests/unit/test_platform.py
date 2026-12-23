@@ -1,9 +1,20 @@
 import pytest
 
-from bv_autonomy.components.camera import BevyCamera, FakeCamera
+from bv_autonomy.components.camera import BevyCamera, FakeCamera, LinkCamera, Rx0Camera, SiyiA8Camera
 from bv_autonomy.components.camera.fake_camera import BEVY_INTRINSICS
+from bv_autonomy.components.camera.rx0_camera import RX0_INTRINSICS
+from bv_autonomy.components.camera.siyi_a8_camera import SIYI_A8_INTRINSICS
 from bv_autonomy.components.drone import MavsdkDrone
-from bv_autonomy.components.platform import FakePlatform, SimPlatform, sim_platform
+from bv_autonomy.components.payload import FakePayload, WinchPayload
+from bv_autonomy.components.platform import (
+    CompDronePlatform, FakePlatform, SimPlatform, X650Platform, sim_platform,
+)
+from bv_autonomy.components.platform.base import GROUND_ADDRESS, ONBOARD_ADDRESS
+
+AIRCRAFT = [
+    (CompDronePlatform, Rx0Camera, RX0_INTRINSICS, WinchPayload),
+    (X650Platform, SiyiA8Camera, SIYI_A8_INTRINSICS, FakePayload),
+]
 
 
 def test_sim_platform_flies_px4_sitl_with_bevys_camera():
@@ -71,3 +82,27 @@ async def test_a_failing_camera_stop_still_rests_the_payload_and_disconnects_the
     assert raised.value is error
     assert [action for _, action, _ in platform.payload.log][-1] == "stop"
     assert drone._task is None
+
+
+@pytest.mark.parametrize("aircraft,camera,intrinsics,payload", AIRCRAFT)
+def test_an_aircraft_flies_on_board_by_default(aircraft, camera, intrinsics, payload):
+    platform = aircraft()
+    assert platform.drone._address == ONBOARD_ADDRESS
+    assert type(platform.camera) is camera and platform.camera._drone is platform.drone
+    assert platform.intrinsics is intrinsics
+    assert type(platform.payload) is payload
+
+
+@pytest.mark.parametrize("aircraft,camera,intrinsics,payload", AIRCRAFT)
+def test_offboard_changes_only_the_address_and_where_frames_come_from(aircraft, camera, intrinsics, payload):
+    platform = aircraft(offboard=True)
+    assert platform.drone._address == GROUND_ADDRESS
+    assert type(platform.camera) is LinkCamera and platform.camera._intrinsics is intrinsics
+    assert platform.intrinsics is intrinsics
+    assert type(platform.payload) is payload
+
+
+@pytest.mark.parametrize("offboard", [False, True])
+@pytest.mark.parametrize("aircraft", [CompDronePlatform, X650Platform])
+def test_a_given_aircraft_address_is_used_as_is(aircraft, offboard):
+    assert aircraft(offboard, "udpin://0.0.0.0:14999").drone._address == "udpin://0.0.0.0:14999"
