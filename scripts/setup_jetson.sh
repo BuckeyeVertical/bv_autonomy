@@ -71,6 +71,7 @@ step "checks"
 
 step "still to do by hand"
 id -nG | grep -qw dialout || echo "- add yourself to dialout for the Pixhawk: sudo usermod -aG dialout \$USER, then log out and in"
+"$PY" -c "import tensorrt" 2>/dev/null || echo "- install TensorRT for TensorrtDetector: sudo apt install python3-libnvinfer"
 "$PY" - <<'EOF'
 from bv_autonomy import paths
 for path in (paths.LTDETR_WEIGHTS, paths.SUAS2026_DEM, paths.GCS_WEB_DIST):

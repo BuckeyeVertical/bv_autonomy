@@ -1,7 +1,7 @@
 from .base import Detector
 from .fake_detector import FakeDetector
 
-__all__ = ["Detector", "DfineDetector", "FakeDetector", "LtdetrDetector"]
+__all__ = ["Detector", "DfineDetector", "FakeDetector", "LtdetrDetector", "TensorrtDetector"]
 
 
 def __getattr__(name: str):
@@ -13,4 +13,8 @@ def __getattr__(name: str):
         from .ltdetr_detector import LtdetrDetector
 
         return LtdetrDetector
+    if name == "TensorrtDetector":
+        from .tensorrt_detector import TensorrtDetector
+
+        return TensorrtDetector
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

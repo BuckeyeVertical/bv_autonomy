@@ -19,7 +19,8 @@ Run one check by naming its file:
 
 - `--platform comp_drone|x650|sim`: which aircraft, or bv_bevy. Defaults to `comp_drone`.
 - `--offboard`: check `comp_drone` or `x650` from a computer on the ground, over the radio.
-- `--detector ltdetr|dfine`: which detector. Defaults to `ltdetr`, the one the missions use.
+- `--detector ltdetr|dfine|tensorrt`: which detector. Defaults to `ltdetr`, the one the missions use.
+  `tensorrt` runs only on a Jetson and needs its engine in `models/dfine.engine`, built on that Jetson.
 - `--image photo.jpg`: run the detector on an image instead of the camera.
 - `--no-show`: don't open a window.
 - `-s`: print what each check found, even when it passes.

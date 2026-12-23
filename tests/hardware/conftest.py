@@ -12,7 +12,7 @@ from mavsdk.asyncio import ComponentType, Configuration, Mavsdk
 from mavsdk.asyncio.plugins.telemetry import TelemetryAsync
 
 from bv_autonomy import paths
-from bv_autonomy.components.detector import DfineDetector, LtdetrDetector
+from bv_autonomy.components.detector import DfineDetector, LtdetrDetector, TensorrtDetector
 from bv_autonomy.components.drone import FakeDrone
 from bv_autonomy.components.drone.mavsdk_drone import _forward_mavsdk_log
 from bv_autonomy.components.platform import CompDronePlatform, SimPlatform, X650Platform
@@ -23,6 +23,7 @@ PLATFORMS = {"comp_drone": CompDronePlatform, "x650": X650Platform, "sim": SimPl
 DETECTORS = {
     "ltdetr": lambda: LtdetrDetector(thresholds=DETECTION_THRESHOLDS),
     "dfine": DfineDetector,
+    "tensorrt": TensorrtDetector,
 }
 WINDOW_MAX = (1280, 720)
 OPENCV_LOG_ERROR = 2
