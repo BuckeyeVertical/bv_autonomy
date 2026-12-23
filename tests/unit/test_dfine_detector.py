@@ -1,5 +1,3 @@
-import asyncio
-import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -35,47 +33,22 @@ async def test_detections_are_named_in_the_order_the_labels_were_given(model_loa
     await detector.stop()
 
 
-async def test_stop_waits_for_inference_and_restart_loads_again(model_loader, frame, monkeypatch):
+async def test_it_loads_once_and_again_after_a_stop(model_loader, frame):
     weights, loader = model_loader
     detector = dfine.DfineDetector(weights)
-    entered, release, freed = threading.Event(), threading.Event(), threading.Event()
-
-    def predict(*args):
-        entered.set()
-        assert release.wait(2), "test did not release inference"
-        assert not freed.is_set()
-        return []
-
-    monkeypatch.setattr(dfine, "_predict", predict)
-    monkeypatch.setattr(dfine, "free_gpu_memory", freed.set)
     await detector.start()
     await detector.start()
     loader.assert_called_once()
-    inference = asyncio.create_task(detector.detect(frame))
-    stopping = None
-    try:
-        assert await asyncio.to_thread(entered.wait, 2)
-        stopping = asyncio.create_task(detector.stop())
-        await asyncio.sleep(0)
-        assert not stopping.done()
-    finally:
-        release.set()
-        await asyncio.wait_for(inference, 2)
-        if stopping is not None:
-            await asyncio.wait_for(stopping, 2)
-    assert freed.is_set()
+    await detector.stop()
     with pytest.raises(RuntimeError, match="before start"):
         await detector.detect(frame)
     await detector.start()
     assert loader.call_count == 2
-    await detector.stop()
 
 
-async def test_missing_weights_and_a_threshold_out_of_range_are_refused(tmp_path):
+async def test_missing_weights_are_refused(tmp_path):
     with pytest.raises(RuntimeError, match="missing.pth"):
         await dfine.DfineDetector(tmp_path / "missing.pth").start()
-    with pytest.raises(ValueError, match="1.5"):
-        dfine.DfineDetector(threshold=1.5)
 
 
 def test_boxes_come_back_in_the_pixels_of_the_original_image():

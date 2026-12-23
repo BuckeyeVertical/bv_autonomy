@@ -29,14 +29,11 @@ class DfineDetector(Detector):
         threshold: float = 0.5,
         device: str | None = None,
     ):
-        if not 0.0 <= threshold <= 1.0:
-            raise ValueError(f"threshold must be from 0 to 1, got {threshold}")
         self._model_path = Path(model_path).expanduser()
         self._labels = list(labels)
         self._threshold = threshold
         self._device = device
         self._model = None
-        self._lock = asyncio.Lock()
 
     async def start(self) -> None:
         if self._model is not None:
@@ -46,15 +43,13 @@ class DfineDetector(Detector):
         self._model = await asyncio.to_thread(_load, self._model_path, len(self._labels), self._device)
 
     async def stop(self) -> None:
-        async with self._lock:
-            self._model = None
-            await asyncio.to_thread(free_gpu_memory)
+        self._model = None
+        await asyncio.to_thread(free_gpu_memory)
 
     async def detect(self, frame: Frame) -> list[Detection]:
-        async with self._lock:
-            if self._model is None:
-                raise RuntimeError("DfineDetector.detect() called before start()")
-            found = await asyncio.to_thread(_predict, self._model, frame.image, self._threshold)
+        if self._model is None:
+            raise RuntimeError("DfineDetector.detect() called before start()")
+        found = await asyncio.to_thread(_predict, self._model, frame.image, self._threshold)
         return [
             Detection(label=self._labels[class_id], confidence=score, box=tuple(box), frame=frame)
             for class_id, box, score in found

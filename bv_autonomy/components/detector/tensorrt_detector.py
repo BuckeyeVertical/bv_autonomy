@@ -32,17 +32,12 @@ class TensorrtDetector(Detector):
         slice_size: int = 640,
         overlap: float = 0.2,
     ):
-        if not 0.0 <= threshold <= 1.0:
-            raise ValueError(f"threshold must be from 0 to 1, got {threshold}")
-        if not 0.0 <= overlap < 1.0:
-            raise ValueError(f"overlap must be at least 0 and less than 1, got {overlap}")
         self._engine_path = Path(engine_path).expanduser()
         self._labels = list(labels)
         self._threshold = threshold
         self._slice_size = slice_size
         self._overlap = overlap
         self._engine = None
-        self._lock = asyncio.Lock()
 
     async def start(self) -> None:
         if self._engine is not None:
@@ -52,16 +47,14 @@ class TensorrtDetector(Detector):
         self._engine = await asyncio.to_thread(_load, self._engine_path)
 
     async def stop(self) -> None:
-        async with self._lock:
-            self._engine = None
-            await asyncio.to_thread(free_gpu_memory)
+        self._engine = None
+        await asyncio.to_thread(free_gpu_memory)
 
     async def detect(self, frame: Frame) -> list[Detection]:
-        async with self._lock:
-            if self._engine is None:
-                raise RuntimeError("TensorrtDetector.detect() called before start()")
-            found = await asyncio.to_thread(
-                _predict, self._engine, frame.image, self._threshold, self._slice_size, self._overlap)
+        if self._engine is None:
+            raise RuntimeError("TensorrtDetector.detect() called before start()")
+        found = await asyncio.to_thread(
+            _predict, self._engine, frame.image, self._threshold, self._slice_size, self._overlap)
         return [
             Detection(label=self._labels[class_id], confidence=score, box=tuple(box), frame=frame)
             for class_id, box, score in found if class_id < len(self._labels)

@@ -19,7 +19,4 @@ class BevyDetector(FakeDetector):
         self._labels = set(labels)
 
     def _in_view(self, frame: Frame) -> list[tuple[str, tuple[float, float, float, float]]]:
-        targets = getattr(frame, "targets", None)
-        if targets is None:
-            raise RuntimeError("frames have no target boxes, is bv_bevy up to date?")
-        return [(label, box) for label, box in targets if label in self._labels]
+        return [(label, box) for label, box in frame.targets if label in self._labels]

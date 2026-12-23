@@ -8,7 +8,6 @@ import pytest
 
 from bv_autonomy.components.detector import tensorrt_detector as detector_module
 from bv_autonomy.components.detector.tensorrt_detector import TensorrtDetector, slice_starts
-from bv_autonomy.types import Frame
 
 BATCH_RANGES = [(1, 1), (5, 5), (32, 32), (33, 33), (1, 33), (4, 12)]
 
@@ -96,11 +95,7 @@ async def test_labels_are_applied_and_classes_after_the_last_are_ignored(tmp_pat
         await detector.detect(frame)
 
 
-async def test_bad_settings_and_a_missing_engine_are_refused(tmp_path):
-    with pytest.raises(ValueError, match="threshold"):
-        TensorrtDetector(threshold=-0.1)
-    with pytest.raises(ValueError, match="overlap"):
-        TensorrtDetector(overlap=1.0)
+async def test_a_missing_engine_is_refused(tmp_path):
     with pytest.raises(RuntimeError, match="missing.engine"):
         await TensorrtDetector(tmp_path / "missing.engine").start()
 

@@ -12,11 +12,9 @@ def best_device() -> str:
 
 
 def free_gpu_memory() -> None:
+    import torch
+
     gc.collect()
-    try:
-        import torch
-    except ImportError:
-        return
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     elif torch.backends.mps.is_available():

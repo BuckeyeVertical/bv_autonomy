@@ -27,11 +27,3 @@ async def test_it_can_miss_targets_and_report_false_ones(bevy_frame):
     await detector.start()
     found = await detector.detect(bevy_frame([("person", PERSON)]))
     assert len(found) == 1 and found[0].box != PERSON
-
-
-async def test_frames_without_target_boxes_are_an_error_instead_of_finding_nothing(bevy_frame, frame):
-    detector = BevyDetector()
-    await detector.start()
-    for unmarked in (frame, bevy_frame(None)):
-        with pytest.raises(RuntimeError, match="bv_bevy"):
-            await detector.detect(unmarked)
