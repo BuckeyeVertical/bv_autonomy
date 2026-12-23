@@ -3,7 +3,6 @@ import base64
 import json
 import logging
 import os
-import sys
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable
@@ -14,24 +13,10 @@ from typing import ClassVar
 from bv_autonomy.components.drone import PilotTookOver
 
 log = logging.getLogger(__name__)
-_handlers: list[logging.Handler] = []
-
-
-class _Console(logging.StreamHandler):
-    """Writes to whatever the standard error stream is at the time of each message."""
-
-    @property
-    def stream(self):
-        """Returns the current standard error stream."""
-        return sys.stderr
-
-    @stream.setter
-    def stream(self, value):
-        pass
 
 
 class _ConsoleFormat(logging.Formatter):
-    """Shows the time and message, naming the level only for warnings and errors and the source only outside our code."""
+    """Shows the time and message, naming the level only for warnings and errors, and the source only for libraries."""
 
     def format(self, record: logging.LogRecord) -> str:
         """Returns the record as one short console line, followed by any traceback."""
@@ -60,7 +45,7 @@ def start_logging(directory: Path) -> Path:
     """
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "mission.log"
-    console = _Console()
+    console = logging.StreamHandler()
     console.setFormatter(_ConsoleFormat())
     console.addFilter(lambda r: r.levelno >= (logging.INFO if r.name.startswith("bv_autonomy") else logging.WARNING))
     file = logging.FileHandler(path, mode="a", encoding="utf-8")
@@ -68,12 +53,8 @@ def start_logging(directory: Path) -> Path:
                                   "%Y-%m-%d %H:%M:%S"))
     file.addFilter(lambda r: r.levelno >= (logging.DEBUG if r.name.startswith("bv_autonomy") else logging.INFO))
     root = logging.getLogger()
-    for handler in _handlers:
-        root.removeHandler(handler)
-        handler.close()
-    _handlers[:] = [console, file]
-    for handler in _handlers:
-        root.addHandler(handler)
+    root.addHandler(console)
+    root.addHandler(file)
     root.setLevel(logging.DEBUG)
     return path
 
@@ -88,7 +69,7 @@ async def confirm(prompt: str) -> bool:
             reply = input(prompt)
         except EOFError:
             reply = ""
-        loop.call_soon_threadsafe(lambda: answer.done() or answer.set_result(reply))
+        loop.call_soon_threadsafe(answer.set_result, reply)
 
     threading.Thread(target=ask, daemon=True).start()
     return (await answer).strip().lower() == "y"

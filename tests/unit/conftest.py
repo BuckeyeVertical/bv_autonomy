@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import suppress
 
 import numpy as np
@@ -98,6 +99,18 @@ def isolate_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "SUAS2027_STATE", state_path_2027)
     monkeypatch.setattr(paths, "SUAS2027_OUTPUT", tmp_path / "output" / "suas2027")
     monkeypatch.setattr(MissionState2027, "path", state_path_2027)
+
+
+@pytest.fixture(autouse=True)
+def remove_log_handlers():
+    """Undoes start_logging after a test that calls it."""
+    root = logging.getLogger()
+    before, level = root.handlers[:], root.level
+    yield
+    for handler in [handler for handler in root.handlers if handler not in before]:
+        root.removeHandler(handler)
+        handler.close()
+    root.setLevel(level)
 
 
 @pytest_asyncio.fixture(autouse=True)
