@@ -1,6 +1,5 @@
 """Picks frames for stitching during a scan and writes them to disk, shared by the stitchers."""
 
-import logging
 import math
 import re
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -14,8 +13,6 @@ from bv_autonomy.components.stitcher.exif import CameraExif, FrameGeotag, build_
 from bv_autonomy.components.terrain import Terrain
 from bv_autonomy.geo import distance_m
 from bv_autonomy.types import Frame, StitchProgress, Waypoint
-
-log = logging.getLogger(__name__)
 
 _NEW_ROW_TURN_DEG = 90.0
 _FRAME_NAME = re.compile(r"row(\d+)_(\d+)\.jpg")
@@ -38,8 +35,6 @@ class FrameRecorder:
 
     def __init__(self, directory: Path, overlap: float, camera: CameraExif | None = None,
                  terrain: Terrain | None = None):
-        if not 0.0 <= overlap < 1.0:
-            raise ValueError("overlap must be in [0, 1)")
         self.directory = Path(directory)
         self._overlap = overlap
         self._camera = camera
@@ -92,6 +87,7 @@ class FrameRecorder:
 
     def resume(self, progress: StitchProgress) -> None:
         """Carries on from a saved place, so the next frame continues that row unless the drone has turned. A
+        place from before the newest row in the folder is ignored, so no saved frame is overwritten.
         """
         if progress.row < self._row:
             return
@@ -121,12 +117,9 @@ class FrameRecorder:
             return
         p = frame.pose.position
         altitude = self._terrain.msl(p) if self._terrain is not None else p.alt
-        geotag = FrameGeotag(p.lat, p.lon, altitude, captured_at, math.degrees(frame.pose.yaw) % 360.0)
+        geotag = FrameGeotag(p.lat, p.lon, altitude, math.degrees(frame.pose.yaw) % 360.0, captured_at)
         height, width = frame.image.shape[:2]
-        try:
-            piexif.insert(build_exif_bytes(self._camera, geotag, width, height), str(path))
-        except Exception as exc:
-            log.error("could not geotag %s: %s", path, exc)
+        piexif.insert(build_exif_bytes(self._camera, geotag, width, height), str(path))
 
 
 def _angle_between(a: float, b: float) -> float:

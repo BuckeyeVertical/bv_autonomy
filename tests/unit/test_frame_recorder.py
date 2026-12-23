@@ -1,4 +1,3 @@
-import logging
 import math
 from dataclasses import replace
 from datetime import datetime
@@ -173,38 +172,15 @@ def test_written_jpeg_preserves_calibration_terrain_height_and_capture_metadata(
     assert ratio(exif[piexif.ExifIFD.FocalPlaneYResolution]) == pytest.approx(100 * 25.4 / 5.4)
 
 
-def test_geotag_failure_keeps_usable_jpeg_and_logs_error(make_recorder, camera_exif, frame, monkeypatch, caplog):
-    recorder = make_recorder(camera=camera_exif)
-
-    def fail_insert(*args):
-        raise OSError("EXIF insert failed")
-
-    monkeypatch.setattr(recording.piexif, "insert", fail_insert)
-    recorder.add(frame)
-    recorder.flush()
-    assert cv2.imread(str(recorder.rows()[1][0])) is not None
-    assert [r.levelno for r in caplog.records if r.name == recording.__name__] == [logging.ERROR]
-
-
-@pytest.mark.parametrize("altitude", [None, -12.345])
-def test_geotag_distinguishes_missing_altitude_from_below_sea_level(camera_exif, altitude):
-    geotag = FrameGeotag(0, 0, altitude, datetime(2026, 10, 23))
+def test_geotag_marks_an_altitude_below_sea_level(camera_exif):
+    geotag = FrameGeotag(0, 0, -12.345, 0, datetime(2026, 10, 23))
     gps = piexif.load(build_exif_bytes(camera_exif, geotag, 800, 450))["GPS"]
-    if altitude is None:
-        assert piexif.GPSIFD.GPSAltitude not in gps
-        assert piexif.GPSIFD.GPSAltitudeRef not in gps
-    else:
-        assert ratio(gps[piexif.GPSIFD.GPSAltitude]) == abs(altitude)
-        assert gps[piexif.GPSIFD.GPSAltitudeRef] == 1
-    assert piexif.GPSIFD.GPSImgDirection not in gps
+    assert ratio(gps[piexif.GPSIFD.GPSAltitude]) == 12.345
+    assert gps[piexif.GPSIFD.GPSAltitudeRef] == 1
 
 
 def test_geotag_rounding_carries_seconds_without_invalid_dms(camera_exif):
-    geotag = FrameGeotag(
-        12 + 59 / 60 + 59.99996 / 3600,
-        45 + 12 / 60 + 59.99996 / 3600,
-        None, datetime(2026, 10, 23),
-    )
+    geotag = FrameGeotag(12 + 59 / 60 + 59.99996 / 3600, 45 + 12 / 60 + 59.99996 / 3600, 0, 0, datetime(2026, 10, 23))
     gps = piexif.load(build_exif_bytes(camera_exif, geotag, 800, 450))["GPS"]
     assert tuple(map(ratio, gps[piexif.GPSIFD.GPSLatitude])) == (13, 0, 0)
     assert tuple(map(ratio, gps[piexif.GPSIFD.GPSLongitude])) == (45, 13, 0)

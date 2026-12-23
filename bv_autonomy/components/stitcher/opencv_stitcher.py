@@ -35,8 +35,8 @@ class OpencvStitcher(Stitcher):
         """Sets up a stitcher that builds the map with OpenCV."""
         self._output_dir = Path(output_dir) if output_dir is not None else paths.new_run_dir("opencv_stitch")
         self._recorder = FrameRecorder(self._output_dir / "frames", overlap)
-        self._max_width = max(100, max_width)
-        self._max_per_row = max(2, max_images_per_row)
+        self._max_width = max_width
+        self._max_per_row = max_images_per_row
         self._feature_count = feature_count
         self._match_confidence = match_confidence
         self._gap_width = gap_width
@@ -74,35 +74,17 @@ class OpencvStitcher(Stitcher):
 def stitch_rows(rows: dict[int, list[Path]], max_width: int = 1500, max_per_row: int = 50,
                 feature_count: int = 5000, match_confidence: float = 0.7, gap_width: int = 50) -> np.ndarray:
     """Stitches each row of frames into a strip, then joins the strips into one map."""
-    strips = {}
-    failed = []
+    strips = []
     for row in sorted(rows):
-        paths = rows[row][:max_per_row]
-        images = _load_and_resize(paths, max_width)
+        images = _load_and_resize(rows[row][:max_per_row], max_width)
         if not images:
-            failed.append((row, "no valid images loaded"))
+            log.warning("row %d has no frames that load", row)
             continue
         images = _normalize_row_orientation(images, row)
-        ok, result, info = _stitch_row_with_fallback(images, feature_count, match_confidence, gap_width, f"row {row}")
-        if ok:
-            strips[row] = _crop_black_borders(result)
-            if info["gap_count"]:
-                log.warning("row %d: %d gap(s), failed frames %s", row, info["gap_count"], info["failed_frames"])
-        else:
-            failed.append((row, result))
+        strips.append(_crop_black_borders(_stitch_row(images, row, feature_count, match_confidence, gap_width)))
     if not strips:
-        raise RuntimeError("all rows failed: " + "; ".join(f"row {r}: {m}" for r, m in failed))
-
-    if len(strips) == 1:
-        mosaic = next(iter(strips.values()))
-    else:
-        ok, result = _stitch_sequential([strips[r] for r in sorted(strips)], feature_count, match_confidence)
-        if not ok:
-            raise RuntimeError(f"rows stitched but merging them failed: {result}")
-        mosaic = result
-    if failed:
-        log.warning("%d row(s) failed: %s", len(failed), [r for r, _ in failed])
-    return _crop_black_borders(mosaic)
+        raise RuntimeError("none of the frames load")
+    return _crop_black_borders(_join_strips(strips, feature_count, match_confidence))
 
 
 def _normalize_row_orientation(images: list[np.ndarray], row: int) -> list[np.ndarray]:
@@ -139,10 +121,7 @@ def _find_homography(img1, img2, feature_count, match_confidence):
     if len(kp1) < 10 or len(kp2) < 10:
         return False, f"too few features: {len(kp1)}, {len(kp2)}"
 
-    try:
-        matches = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(des1, des2, k=2)
-    except cv2.error as exc:
-        return False, f"feature matching failed: {exc}"
+    matches = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(des1, des2, k=2)
     pairs = (pair for pair in matches if len(pair) == 2)
     good = [m for m, n in pairs if m.distance < match_confidence * n.distance]
     if len(good) < 10:
@@ -215,63 +194,42 @@ def _concatenate_segments(segments, gap_width):
     return canvas
 
 
-def _stitch_row_with_fallback(images, feature_count, match_confidence, gap_width, label=""):
-    """Stitches a row's frames in order, skipping or splitting around frames that don't match."""
-    if not images:
-        return False, f"no images for {label}", {}
-    if len(images) == 1:
-        return True, images[0], {"segments": [(0, 0)], "failed_frames": [], "gap_count": 0}
-
-    segments, failed = [], []
-    indices, mosaic = [], None
-    i = 0
+def _stitch_row(images, row, feature_count, match_confidence, gap_width):
+    """Stitches a row's frames in order, skipping one that doesn't match or leaving a gap if the next doesn't either."""
+    segments, mosaic, i = [], None, 0
     while i < len(images):
-        if not indices:
-            indices, mosaic = [i], images[i]
+        if mosaic is None:
+            mosaic = images[i]
             i += 1
             continue
-        ok, result = _find_homography(mosaic, images[i], feature_count, match_confidence)
-        if ok:
-            mosaic = _stitch_pair(mosaic, images[i], result)
-            indices.append(i)
-            i += 1
-            continue
-        log.warning("%s: frame %d failed: %s", label, i + 1, result)
-        if i + 1 < len(images):
-            skip_ok, skip_result = _find_homography(mosaic, images[i + 1], feature_count, match_confidence)
-            if skip_ok:
-                mosaic = _stitch_pair(mosaic, images[i + 1], skip_result)
-                failed.append(i)
-                indices.append(i + 1)
-                i += 2
-                continue
-        segments.append((mosaic, list(indices)))
-        failed.append(i)
-        indices, mosaic = [], None
-        i += 1
-    if indices:
-        segments.append((mosaic, list(indices)))
-    if not segments:
-        return False, f"{label}: all frames failed to stitch", {}
-
-    info = {"segments": [(idx[0], idx[-1]) for _, idx in segments], "failed_frames": failed,
-            "gap_count": len(segments) - 1}
-    if len(segments) == 1:
-        return True, segments[0][0], info
-    return True, _concatenate_segments([seg for seg, _ in segments], gap_width), info
-
-
-def _stitch_sequential(images, feature_count, match_confidence):
-    """Stitches images in order and fails at the first one that doesn't match."""
-    if not images:
-        return False, "no images"
-    mosaic = images[0]
-    for i in range(1, len(images)):
         ok, result = _find_homography(mosaic, images[i], feature_count, match_confidence)
         if not ok:
-            return False, f"failed at image {i + 1}/{len(images)}: {result}"
-        mosaic = _stitch_pair(mosaic, images[i], result)
-    return True, mosaic
+            log.warning("row %d: skipping frame %d: %s", row, i + 1, result)
+            i += 1
+            if i < len(images):
+                ok, result = _find_homography(mosaic, images[i], feature_count, match_confidence)
+        if ok:
+            mosaic = _stitch_pair(mosaic, images[i], result)
+            i += 1
+        else:
+            segments.append(mosaic)
+            mosaic = None
+    if mosaic is not None:
+        segments.append(mosaic)
+    if len(segments) > 1:
+        log.warning("row %d has %d gaps", row, len(segments) - 1)
+    return _concatenate_segments(segments, gap_width)
+
+
+def _join_strips(strips, feature_count, match_confidence):
+    """Stitches the rows' strips onto each other in order, raising if one doesn't match."""
+    mosaic = strips[0]
+    for number, strip in enumerate(strips[1:], start=2):
+        ok, result = _find_homography(mosaic, strip, feature_count, match_confidence)
+        if not ok:
+            raise RuntimeError(f"could not join strip {number} of {len(strips)} to the map: {result}")
+        mosaic = _stitch_pair(mosaic, strip, result)
+    return mosaic
 
 
 def _crop_black_borders(img):
