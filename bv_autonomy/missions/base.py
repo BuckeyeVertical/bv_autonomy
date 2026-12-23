@@ -94,8 +94,9 @@ async def confirm(prompt: str) -> bool:
     return (await answer).strip().lower() == "y"
 
 
-async def fly_until(flight: Awaitable, stop: Awaitable) -> bool:
-    """Runs a flight until it finishes or the wait to stop it does, and returns whether it was cut short.
+async def fly_until(flight: Awaitable, stop: Awaitable):
+    """Runs a flight until it finishes or what should stop it does, and returns what stopped it, or None if the
+    flight finished first.
 
     Whichever is still running is cancelled, and an error in either is raised.
     """
@@ -108,7 +109,7 @@ async def fly_until(flight: Awaitable, stop: Awaitable) -> bool:
         await asyncio.wait({flying, stopping})
     for task in done:
         task.result()
-    return flying not in done
+    return stopping.result() if stopping in done else None
 
 
 def _encode_bytes(value: bytes) -> str:

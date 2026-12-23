@@ -5,16 +5,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bv_autonomy import paths
-from bv_autonomy.components.gcs.crop import annotated_crop
 from bv_autonomy.components.detector import LtdetrDetector
 from bv_autonomy.components.gcs import BvGcs
+from bv_autonomy.components.gcs.crop import annotated_crop
 from bv_autonomy.components.localizer import GimbalNadirLocalizer
 from bv_autonomy.components.path_planner import SPathPlanner
 from bv_autonomy.components.platform import Platform, stop_all
 from bv_autonomy.components.stitcher import OpencvStitcher
 from bv_autonomy.geo import distance_m
 from bv_autonomy.missions import base
-from bv_autonomy.missions.base import Mission
+from bv_autonomy.missions.base import Mission, fly_until
 from bv_autonomy.missions.confirmation import ConfirmationWindow, Sighting
 from bv_autonomy.types import ApprovalRequest, Detection, Intrinsics, StitchProgress, Waypoint, WaypointSequence
 
@@ -79,7 +79,6 @@ class MissionState(base.MissionState):
         """Creates the state for a new flight, with the full lap route and a scan planned for the given
         camera.
         """
-
         planner = SPathPlanner(intrinsics, SCAN_ALT, SCAN_OVERLAP)
         return cls(
             lap_route=WaypointSequence(site.laps * LAP_COUNT + [site.laps[0]]),
@@ -99,13 +98,13 @@ class MissionState(base.MissionState):
         )
 
 
-
 def _stitch_progress(data: dict | None) -> StitchProgress | None:
     """Rebuilds saved stitching progress, or returns None if none was saved."""
     if data is None:
         return None
     last = Waypoint(**data["last"]) if data["last"] is not None else None
     return StitchProgress(data["row"], data["heading"], last)
+
 
 class Suas2026(Mission):
     """SUAS 2026: fly laps, then scan the search area, delivering a payload to each target found."""
@@ -137,17 +136,7 @@ class Suas2026(Mission):
         """Runs a flight, stopping it if the operator presses return home."""
         called_home = self.gcs.signal("return_home")
         called_home.clear()
-        flying = asyncio.create_task(flight)
-        pressed = asyncio.create_task(called_home.wait())
-        try:
-            done, _ = await asyncio.wait({flying, pressed}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            flying.cancel()
-            pressed.cancel()
-            await asyncio.wait({flying, pressed})
-        if flying in done:
-            flying.result()
-        else:
+        if await fly_until(flight, called_home.wait()):
             log.info("operator pressed return home")
 
     async def on_abort(self):
@@ -219,22 +208,14 @@ class Suas2026(Mission):
             self.state.lap_route = WaypointSequence(route[reached:])
             self.state.save()
 
-        flight = asyncio.create_task(self.drone.fly_mission(route, speed, tolerance, on_progress=record_progress))
-        end_pushed = asyncio.create_task(end_laps.wait())
-        try:
-            done, _ = await asyncio.wait({flight, end_pushed}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            flight.cancel()
-            end_pushed.cancel()
-            await asyncio.wait({flight, end_pushed})
-        if flight in done:
-            flight.result()
-            log.info("laps done")
-        else:
+        flight = self.drone.fly_mission(route, speed, tolerance, on_progress=record_progress)
+        if await fly_until(flight, end_laps.wait()):
             log.info("operator ended laps with %d of %d points left", len(self.state.lap_route), len(route))
             self.state.lap_route = WaypointSequence()
             self.state.save()
             await self.drone.hold()
+        else:
+            log.info("laps done")
 
     async def scan(self, route: WaypointSequence, transit_speed: float, speed: float, tolerance: float):
         """Flies the scan route, checking each target found and delivering to the approved ones."""
@@ -258,22 +239,14 @@ class Suas2026(Mission):
             if reached:
                 log.debug("scan point %d of %d", reached, len(route))
             self.gcs.report_progress("scan", route, reached)
-            self.state.scan_route = WaypointSequence(route[reached - 1:] if 0 < reached < len(route) else route[reached:])
+            self.state.scan_route = WaypointSequence(route[max(reached - 1, 0):] if reached < len(route) else [])
             self.state.save()
 
-        flight = asyncio.create_task(self.drone.fly_mission(route, speed, tolerance, on_progress=record_progress))
-        watching = asyncio.create_task(self.watch())
-        try:
-            done, _ = await asyncio.wait({flight, watching}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            flight.cancel()
-            watching.cancel()
-            await asyncio.wait({flight, watching})
-        if watching in done:
-            return watching.result()
-        flight.result()
-        log.info("scan done")
-        return None
+        flight = self.drone.fly_mission(route, speed, tolerance, on_progress=record_progress)
+        target = await fly_until(flight, self.watch())
+        if target is None:
+            log.info("scan done")
+        return target
 
     async def watch(self) -> Sighting:
         """Sends each camera frame to the dashboard and the map, and returns the first target confirmed."""

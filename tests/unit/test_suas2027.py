@@ -391,11 +391,10 @@ async def test_return_home_works_while_waiting_for_answers(make_mission, drone, 
     assert MissionState.load().delivered is None
 
 
-@pytest.mark.parametrize("stopped", [False, True])
-async def test_fly_until_says_whether_the_flight_was_cut_short(stopped):
+async def test_fly_until_returns_what_stopped_the_flight_or_none_if_it_finished():
     forever = asyncio.Event()
-    work = [asyncio.sleep(0), forever.wait()]
-    assert await fly_until(*(reversed(work) if stopped else work)) is stopped
+    assert await fly_until(asyncio.sleep(0, "landed"), forever.wait()) is None
+    assert await fly_until(forever.wait(), asyncio.sleep(0, "button")) == "button"
 
 
 @pytest.mark.parametrize("failing", ["flight", "stop"])
