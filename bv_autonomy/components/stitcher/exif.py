@@ -8,49 +8,15 @@ from datetime import datetime
 
 import piexif
 
-MM_PER_INCH = 25.4
+from bv_autonomy.types import Intrinsics
 
-_FOCAL_SCALE = 1000000
+_MM_PER_INCH = 25.4
+_FOCAL_LENGTH_MM = 10
+
 _RESOLUTION_SCALE = 10000
 _METRE_SCALE = 1000
 _DEGREE_SCALE = 1000
 _ARCSECOND_SCALE = 10000
-
-
-@dataclass(frozen=True)
-class CameraExif:
-    """Static EXIF describing one calibrated camera."""
-
-    make: str
-    model: str
-    focal_length_mm: float
-    sensor_width_mm: float
-    sensor_height_mm: float
-
-    @classmethod
-    def from_calibration(cls, make: str, model: str, fx: float, fy: float,
-                         calib_width_px: int, calib_height_px: int, sensor_width_mm: float):
-        """Works out the physical camera that matches a calibration."""
-        focal_length_mm = fx * sensor_width_mm / calib_width_px
-        sensor_height_mm = focal_length_mm * calib_height_px / fy
-        return cls(make, model, focal_length_mm, sensor_width_mm, sensor_height_mm)
-
-    def exif_dict(self, image_width_px: int, image_height_px: int) -> dict:
-        """Returns the camera's EXIF tags for an image of the given size."""
-        x_res = image_width_px * MM_PER_INCH / self.sensor_width_mm
-        y_res = image_height_px * MM_PER_INCH / self.sensor_height_mm
-        return {
-            "0th": {
-                piexif.ImageIFD.Make: self.make.encode("ascii", "replace"),
-                piexif.ImageIFD.Model: self.model.encode("ascii", "replace"),
-            },
-            "Exif": {
-                piexif.ExifIFD.FocalLength: _rational(self.focal_length_mm, _FOCAL_SCALE),
-                piexif.ExifIFD.FocalPlaneXResolution: _rational(x_res, _RESOLUTION_SCALE),
-                piexif.ExifIFD.FocalPlaneYResolution: _rational(y_res, _RESOLUTION_SCALE),
-                piexif.ExifIFD.FocalPlaneResolutionUnit: 2,
-            },
-        }
 
 
 @dataclass(frozen=True)
@@ -83,11 +49,21 @@ class FrameGeotag:
         }
 
 
-def build_exif_bytes(camera: CameraExif, geotag: FrameGeotag, image_width_px: int, image_height_px: int) -> bytes:
-    """Combines a camera's and a frame's metadata into one EXIF block."""
-    cam = camera.exif_dict(image_width_px, image_height_px)
+def build_exif_bytes(intrinsics: Intrinsics, geotag: FrameGeotag) -> bytes:
+    """Combines a frame's lens and geotag into one EXIF block.
+
+    ODM only uses how the focal length compares to the width of the sensor, so the focal length is made up and the
+    size of the pixels is worked out to match it.
+    """
+    per_inch = _MM_PER_INCH / _FOCAL_LENGTH_MM
+    lens = {
+        piexif.ExifIFD.FocalLength: (_FOCAL_LENGTH_MM, 1),
+        piexif.ExifIFD.FocalPlaneXResolution: _rational(intrinsics.fx * per_inch, _RESOLUTION_SCALE),
+        piexif.ExifIFD.FocalPlaneYResolution: _rational(intrinsics.fy * per_inch, _RESOLUTION_SCALE),
+        piexif.ExifIFD.FocalPlaneResolutionUnit: 2,
+    }
     frame = geotag.exif_dict()
-    return piexif.dump({"0th": cam["0th"], "Exif": {**cam["Exif"], **frame["Exif"]}, "GPS": frame["GPS"]})
+    return piexif.dump({"Exif": {**lens, **frame["Exif"]}, "GPS": frame["GPS"]})
 
 
 def _rational(value: float, scale: int) -> tuple[int, int]:

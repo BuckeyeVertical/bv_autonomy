@@ -86,10 +86,7 @@ async def test_a_cancelled_odm_run_stops_its_container(docker, tmp_path):
 
 
 async def test_stopping_the_odm_stitcher_stops_its_named_container(docker, tmp_path):
-    from bv_autonomy.components.stitcher.exif import CameraExif
-
-    stitcher = odm_stitcher.OdmStitcher(CameraExif.from_calibration("Sony", "RX0", 800, 1000, 1600, 900, 12),
-                                        output_dir=tmp_path)
+    stitcher = odm_stitcher.OdmStitcher(output_dir=tmp_path)
     await stitcher.stop()
     assert docker.stops() == [stitcher._container]
 

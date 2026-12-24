@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 import piexif
 
-from bv_autonomy.components.stitcher.exif import CameraExif, FrameGeotag, build_exif_bytes
+from bv_autonomy.components.stitcher.exif import FrameGeotag, build_exif_bytes
 from bv_autonomy.components.terrain import Terrain
 from bv_autonomy.geo import distance_m
 from bv_autonomy.types import Frame, StitchProgress, Waypoint
@@ -29,15 +29,13 @@ class FrameRecorder:
     Frames are written as row{N}_{M}.jpg, like bv_core's raw_frames, on a background thread. A recorder
     started on a folder that already has frames keeps them and numbers new ones after them, and resume()
     carries on the row it was on before a crash instead of splitting it.
-    With camera set, each is geotagged for ODM; its altitude is above sea level when a terrain
-    is given, and otherwise the altitude above the ground.
+    Each is tagged with where it was taken and its lens, for ODM; its altitude is above sea level when a
+    terrain is given, and otherwise the altitude above the ground.
     """
 
-    def __init__(self, directory: Path, overlap: float, camera: CameraExif | None = None,
-                 terrain: Terrain | None = None):
+    def __init__(self, directory: Path, overlap: float, terrain: Terrain | None = None):
         self.directory = Path(directory)
         self._overlap = overlap
-        self._camera = camera
         self._terrain = terrain
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stitch-writer")
         self._writes: list[Future] = []
@@ -113,13 +111,10 @@ class FrameRecorder:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not cv2.imwrite(str(path), frame.image):
             raise OSError(f"could not write {path}")
-        if self._camera is None:
-            return
         p = frame.pose.position
         altitude = self._terrain.msl(p) if self._terrain is not None else p.alt
         geotag = FrameGeotag(p.lat, p.lon, altitude, math.degrees(frame.pose.yaw) % 360.0, captured_at)
-        height, width = frame.image.shape[:2]
-        piexif.insert(build_exif_bytes(self._camera, geotag, width, height), str(path))
+        piexif.insert(build_exif_bytes(frame.intrinsics, geotag), str(path))
 
 
 def _angle_between(a: float, b: float) -> float:

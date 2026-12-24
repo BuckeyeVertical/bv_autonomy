@@ -8,7 +8,6 @@ from pathlib import Path
 
 from bv_autonomy import paths
 from bv_autonomy.components.stitcher.base import Stitcher
-from bv_autonomy.components.stitcher.exif import CameraExif
 from bv_autonomy.components.stitcher.frame_recorder import FrameRecorder
 from bv_autonomy.components.terrain import Terrain
 from bv_autonomy.types import Frame, StitchProgress
@@ -26,7 +25,6 @@ class OdmStitcher(Stitcher):
 
     def __init__(
         self,
-        camera: CameraExif,
         output_dir: str | Path | None = None,
         overlap: float = 0.35,
         terrain: Terrain | None = None,
@@ -36,7 +34,7 @@ class OdmStitcher(Stitcher):
         """Sets up a stitcher that saves geotagged frames for ODM to build the map from."""
         output_dir = Path(output_dir) if output_dir is not None else paths.new_run_dir("odm")
         self._project = output_dir / "project"
-        self._recorder = FrameRecorder(self._project / "images", overlap, camera, terrain)
+        self._recorder = FrameRecorder(self._project / "images", overlap, terrain)
         self._resolution = orthophoto_resolution_cm
         self._image = image
         self._container = f"bv-odm-{uuid.uuid4().hex[:8]}"

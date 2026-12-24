@@ -7,7 +7,7 @@ import piexif
 import pytest
 
 from bv_autonomy.components.stitcher import frame_recorder as recording
-from bv_autonomy.components.stitcher.exif import CameraExif, FrameGeotag, build_exif_bytes
+from bv_autonomy.components.stitcher.exif import FrameGeotag, build_exif_bytes
 from bv_autonomy.components.terrain import Terrain
 from bv_autonomy.types import Waypoint
 
@@ -127,18 +127,11 @@ def test_flush_propagates_background_image_write_failure(make_recorder, frame, m
         recorder.flush()
 
 
-@pytest.fixture
-def camera_exif():
-    return CameraExif.from_calibration("Sony", "RX0", 800, 1000, 1600, 900, 12)
-
-
 def ratio(value):
     return value[0] / value[1]
 
 
-def test_written_jpeg_preserves_calibration_terrain_height_and_capture_metadata(
-    make_recorder, camera_exif, frame, monkeypatch,
-):
+def test_written_jpeg_preserves_calibration_terrain_height_and_capture_metadata(make_recorder, frame, monkeypatch):
     class FieldTerrain(Terrain):
         def ground_msl(self, lat, lon):
             return 110
@@ -151,9 +144,10 @@ def test_written_jpeg_preserves_calibration_terrain_height_and_capture_metadata(
             return captured
 
     monkeypatch.setattr(recording, "datetime", CaptureClock)
-    recorder = make_recorder(camera=camera_exif, terrain=FieldTerrain())
+    recorder = make_recorder(terrain=FieldTerrain())
     frame.pose.position = Waypoint(-12.5, 96.25, 20)
     frame.pose.yaw = -math.pi / 2
+    frame.intrinsics = replace(frame.intrinsics, fx=80, fy=90)
     recorder.add(frame)
     recorder.flush()
     tags = piexif.load(str(recorder.rows()[1][0]))
@@ -167,20 +161,20 @@ def test_written_jpeg_preserves_calibration_terrain_height_and_capture_metadata(
     assert ratio(gps[piexif.GPSIFD.GPSImgDirection]) == 270
     assert exif[piexif.ExifIFD.DateTimeOriginal] == b"2026:10:23 12:34:56"
     assert exif[piexif.ExifIFD.SubSecTimeOriginal] == b"123"
-    assert ratio(exif[piexif.ExifIFD.FocalLength]) == 6
-    assert ratio(exif[piexif.ExifIFD.FocalPlaneXResolution]) == pytest.approx(100 * 25.4 / 12)
-    assert ratio(exif[piexif.ExifIFD.FocalPlaneYResolution]) == pytest.approx(100 * 25.4 / 5.4)
+    focal_length_mm = ratio(exif[piexif.ExifIFD.FocalLength])
+    assert focal_length_mm * ratio(exif[piexif.ExifIFD.FocalPlaneXResolution]) / 25.4 == pytest.approx(80)
+    assert focal_length_mm * ratio(exif[piexif.ExifIFD.FocalPlaneYResolution]) / 25.4 == pytest.approx(90)
 
 
-def test_geotag_marks_an_altitude_below_sea_level(camera_exif):
+def test_geotag_marks_an_altitude_below_sea_level(frame):
     geotag = FrameGeotag(0, 0, -12.345, 0, datetime(2026, 10, 23))
-    gps = piexif.load(build_exif_bytes(camera_exif, geotag, 800, 450))["GPS"]
+    gps = piexif.load(build_exif_bytes(frame.intrinsics, geotag))["GPS"]
     assert ratio(gps[piexif.GPSIFD.GPSAltitude]) == 12.345
     assert gps[piexif.GPSIFD.GPSAltitudeRef] == 1
 
 
-def test_geotag_rounding_carries_seconds_without_invalid_dms(camera_exif):
+def test_geotag_rounding_carries_seconds_without_invalid_dms(frame):
     geotag = FrameGeotag(12 + 59 / 60 + 59.99996 / 3600, 45 + 12 / 60 + 59.99996 / 3600, 0, 0, datetime(2026, 10, 23))
-    gps = piexif.load(build_exif_bytes(camera_exif, geotag, 800, 450))["GPS"]
+    gps = piexif.load(build_exif_bytes(frame.intrinsics, geotag))["GPS"]
     assert tuple(map(ratio, gps[piexif.GPSIFD.GPSLatitude])) == (13, 0, 0)
     assert tuple(map(ratio, gps[piexif.GPSIFD.GPSLongitude])) == (45, 13, 0)
