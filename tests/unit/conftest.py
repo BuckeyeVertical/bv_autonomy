@@ -12,6 +12,7 @@ from bv_autonomy.components.detector import FakeDetector
 from bv_autonomy.components.drone import FakeDrone
 from bv_autonomy.components.gcs import NullGcs
 from bv_autonomy.components.platform import FakePlatform
+from bv_autonomy.components.recorder import FakeRecorder
 from bv_autonomy.components.stitcher import FakeStitcher
 from bv_autonomy.missions import base
 from bv_autonomy.missions.suas2026 import MissionState, Site, Suas2026
@@ -182,6 +183,7 @@ def make_mission(site, drone, gcs, targets, tmp_path):
         mission.detector = FakeDetector(targets)
         mission.stitcher = FakeStitcher(tmp_path / "map", keep_every=1)
         mission.gcs = gcs
+        mission.recorder = FakeRecorder()
         return mission
 
     return make

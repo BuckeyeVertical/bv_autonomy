@@ -12,6 +12,7 @@ from bv_autonomy.components.gcs.crop import annotated_crop, off_center
 from bv_autonomy.components.localizer import GimbalNadirLocalizer
 from bv_autonomy.components.path_planner import SPathPlanner
 from bv_autonomy.components.platform import Platform, stop_all
+from bv_autonomy.components.recorder import McapRecorder, NullRecorder, RecordedDetector, RecordedGcs, RecordedPayload
 from bv_autonomy.components.stitcher import OpencvStitcher
 from bv_autonomy.geo import distance_m
 from bv_autonomy.missions import base
@@ -122,16 +123,19 @@ class Suas2027(Mission):
     area first and then delivers to the target it saw most often.
     """
 
-    def __init__(self, state: MissionState, platform: Platform, detector: Detector, use_gcs: bool = True):
+    def __init__(self, state: MissionState, platform: Platform, detector: Detector, use_gcs: bool = True,
+                 record: bool = True):
         self.state = state
         self.platform = platform
         self.drone = platform.drone
         self.camera = platform.camera
-        self.payload = platform.payload
-        self.detector = detector
+        about = {"mission": "suas2027", "detector": type(detector).__name__}
+        self.recorder = McapRecorder(paths.SUAS2027_OUTPUT / "bags", platform, about) if record else NullRecorder()
+        self.payload = RecordedPayload(platform.payload, self.recorder)
+        self.detector = RecordedDetector(detector, self.recorder)
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2027_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
-        self.gcs = BvGcs(self.drone, self.camera, platform.video) if use_gcs else NullGcs()
+        self.gcs = RecordedGcs(BvGcs(self.drone, self.camera, platform.video) if use_gcs else NullGcs(), self.recorder)
         self.find_target = self.find_with_operator if use_gcs else self.find_alone
         self.window = ConfirmationWindow([HIKER], CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
 
@@ -167,21 +171,22 @@ class Suas2027(Mission):
                  "resuming" if resuming else "starting a new mission",
                  self.state.laps_left, len(self.state.lap), len(self.state.scan_route))
         await self.platform.start()
+        await self.recorder.start()
         home = self.drone.home()
         log.info("drone home at %.6f, %.6f, battery %.0f%%", home.lat, home.lon, self.drone.battery() * 100)
         if self.state.stitching is not None:
             self.stitcher.resume(self.state.stitching)
         started = time.monotonic()
         await self.detector.start()
-        log.info("%s loaded in %.0f s", type(self.detector).__name__, time.monotonic() - started)
+        log.info("detector loaded in %.0f s", time.monotonic() - started)
         await self.gcs.start()
         self.gcs.report_progress("lap", WaypointSequence([*self.state.lap, self.state.lap[0]]), 0, LAP_SPEED)
         self.preflight_checks(resuming)
         log.info("preflight checks passed")
 
     async def disconnect(self):
-        """Stops the GCS, the detector and the stitcher, then the platform."""
-        await stop_all(self.gcs.stop, self.detector.stop, self.stitcher.stop, self.platform.stop)
+        """Stops the GCS, the detector, the stitcher and the recorder, then the platform."""
+        await stop_all(self.gcs.stop, self.detector.stop, self.stitcher.stop, self.recorder.stop, self.platform.stop)
 
     def preflight_checks(self, resuming: bool = False):
         """Raises if the drone isn't ready to start the mission."""

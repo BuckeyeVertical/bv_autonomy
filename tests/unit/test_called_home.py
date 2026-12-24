@@ -61,12 +61,12 @@ async def test_return_home_during_a_drop_stops_it(make_mission, drone, gcs, site
     tent = Waypoint(site.laps[0].lat + 0.0003, site.laps[0].lon, 0.0)
     state = MissionState(lap_route=WaypointSequence(), scan_route=WaypointSequence(), targets=[Sighting("tent", tent)])
     mission = make_mission(state)
-    mission.payload._action_s = 5.0
+    mission.platform.payload._action_s = 5.0
     task = asyncio.create_task(mission.start())
     await wait_for(lambda: ("mission_state", "deliver") in gcs.reports and drone.holds)
     gcs.signal("return_home").set()
     await asyncio.wait_for(task, 2)
-    assert mission.payload.log == []
+    assert mission.platform.payload.log == []
     assert [t.label for t in MissionState.load().targets] == ["tent"]
     assert not drone.in_air()
 

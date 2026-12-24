@@ -11,6 +11,7 @@ from bv_autonomy.components.gcs.crop import annotated_crop
 from bv_autonomy.components.localizer import GimbalNadirLocalizer
 from bv_autonomy.components.path_planner import SPathPlanner
 from bv_autonomy.components.platform import Platform, stop_all
+from bv_autonomy.components.recorder import McapRecorder, NullRecorder, RecordedDetector, RecordedGcs, RecordedPayload
 from bv_autonomy.components.stitcher import OpencvStitcher
 from bv_autonomy.geo import distance_m
 from bv_autonomy.missions import base
@@ -109,17 +110,19 @@ def _stitch_progress(data: dict | None) -> StitchProgress | None:
 class Suas2026(Mission):
     """SUAS 2026: fly laps, then scan the search area, delivering a payload to each target found."""
 
-    def __init__(self, site: Site, state: MissionState, platform: Platform):
+    def __init__(self, site: Site, state: MissionState, platform: Platform, record: bool = True):
         self.site = site
         self.state = state
         self.platform = platform
         self.drone = platform.drone
         self.camera = platform.camera
-        self.payload = platform.payload
-        self.detector = LtdetrDetector(thresholds=DETECTION_THRESHOLDS)
+        about = {"mission": "suas2026", "detector": LtdetrDetector.__name__}
+        self.recorder = McapRecorder(paths.SUAS2026_OUTPUT / "bags", platform, about) if record else NullRecorder()
+        self.payload = RecordedPayload(platform.payload, self.recorder)
+        self.detector = RecordedDetector(LtdetrDetector(thresholds=DETECTION_THRESHOLDS), self.recorder)
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2026_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
-        self.gcs = BvGcs(self.drone, self.camera, platform.video)
+        self.gcs = RecordedGcs(BvGcs(self.drone, self.camera, platform.video), self.recorder)
         self.window = ConfirmationWindow(TARGET_LABELS, CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
 
     async def run(self):
@@ -157,6 +160,7 @@ class Suas2026(Mission):
             log.info("starting a new mission with %d lap points and %d scan points",
                      len(self.state.lap_route), len(self.state.scan_route))
         await self.platform.start()
+        await self.recorder.start()
         home = self.drone.home()
         log.info("drone home at %.6f, %.6f, battery %.0f%%", home.lat, home.lon, self.drone.battery() * 100)
         log.info("payload at rest and camera started")
@@ -170,8 +174,8 @@ class Suas2026(Mission):
         log.info("preflight checks passed")
 
     async def disconnect(self):
-        """Stops the GCS, the detector and the stitcher, then the platform."""
-        await stop_all(self.gcs.stop, self.detector.stop, self.stitcher.stop, self.platform.stop)
+        """Stops the GCS, the detector, the stitcher and the recorder, then the platform."""
+        await stop_all(self.gcs.stop, self.detector.stop, self.stitcher.stop, self.recorder.stop, self.platform.stop)
 
     def preflight_checks(self, resuming: bool = False):
         """Raises if the drone isn't ready to start the mission."""

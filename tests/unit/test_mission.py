@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
+from bv_autonomy.components.detector import FakeDetector
 from bv_autonomy.components.drone import PilotTookOver
+from bv_autonomy.components.gcs import NullGcs
 from bv_autonomy.components.platform import FakePlatform, Platform
 from bv_autonomy.missions.suas2026 import MissionState, Site
 from bv_autonomy.missions.suas2026.suas2026 import LAP_SPEED, MIN_BATTERY
@@ -211,7 +213,7 @@ async def test_connect_readies_the_payload_before_preflight(make_mission, drone,
         calls.append("payload")
 
     monkeypatch.setattr(drone, "connect", connect)
-    monkeypatch.setattr(mission.payload, "start", ready_payload)
+    monkeypatch.setattr(mission.platform.payload, "start", ready_payload)
     monkeypatch.setattr(gcs, "start", start)
     monkeypatch.setattr(mission, "preflight_checks", lambda resuming: calls.append(resuming))
     await mission.connect(resuming=True)
@@ -228,7 +230,7 @@ async def test_main_saves_selected_state_before_connect(site, drone, monkeypatch
     calls = []
 
     class StandInMission:
-        def __init__(self, selected_site, state, platform):
+        def __init__(self, selected_site, state, platform, record):
             assert platform.drone is drone
             assert selected_site is site
             assert state == expected
@@ -248,7 +250,7 @@ async def test_main_saves_selected_state_before_connect(site, drone, monkeypatch
 
     fly_in_main(entry, monkeypatch, site, FakePlatform(drone))
     monkeypatch.setattr(entry, "Suas2026", StandInMission)
-    await entry.main(resume=resume)
+    await entry.main(resume=resume, record=False)
     assert calls == ["constructed", "connected", "started", "disconnected"]
 
 
@@ -284,7 +286,7 @@ async def test_a_fresh_run_archives_the_last_runs_outputs_and_a_resume_keeps_the
     MissionState(lap_route=WaypointSequence(), scan_route=WaypointSequence()).save()
 
     class StandInMission:
-        def __init__(self, selected_site, state, platform):
+        def __init__(self, selected_site, state, platform, record):
             pass
 
         async def connect(self, resuming):
@@ -298,7 +300,7 @@ async def test_a_fresh_run_archives_the_last_runs_outputs_and_a_resume_keeps_the
 
     fly_in_main(entry, monkeypatch, site, FakePlatform(drone))
     monkeypatch.setattr(entry, "Suas2026", StandInMission)
-    await entry.main(resume=resume)
+    await entry.main(resume=resume, record=False)
     assert frame.exists() is resume
     assert bool(list((paths.SUAS2026_OUTPUT / "old").glob("*/stitching/frames/row0_0.jpg"))) is not resume
 
@@ -316,7 +318,7 @@ def test_the_dashboards_video_follows_the_platforms_settings(site, drone):
 
     platform = FakePlatform(drone)
     platform.video = VideoSettings(max_fps=4)
-    assert Suas2026(site, MissionState.new(site, BEVY_INTRINSICS), platform).gcs._video is platform.video
+    assert Suas2026(site, MissionState.new(site, BEVY_INTRINSICS), platform).gcs._gcs._video is platform.video
 
 
 async def test_main_disconnects_even_when_the_mission_fails(site, drone, monkeypatch):
@@ -325,7 +327,7 @@ async def test_main_disconnects_even_when_the_mission_fails(site, drone, monkeyp
     calls = []
 
     class FailingMission:
-        def __init__(self, selected_site, state, platform):
+        def __init__(self, selected_site, state, platform, record):
             pass
 
         async def connect(self, resuming):
@@ -340,8 +342,25 @@ async def test_main_disconnects_even_when_the_mission_fails(site, drone, monkeyp
     fly_in_main(entry, monkeypatch, site, FakePlatform(drone))
     monkeypatch.setattr(entry, "Suas2026", FailingMission)
     with pytest.raises(RuntimeError):
-        await entry.main(resume=False)
+        await entry.main(resume=False, record=False)
     assert calls == ["connected", "disconnected"]
+
+
+@pytest.mark.parametrize("always,asked,recorded", [(True, False, True), (False, True, True), (False, False, False)])
+async def test_a_run_is_recorded_when_asked_or_when_the_platform_always_is(site, drone, monkeypatch, always, asked,
+                                                                           recorded):
+    from bv_autonomy import paths
+    from bv_autonomy.missions.suas2026 import __main__ as entry
+
+    platform = FakePlatform(drone)
+    platform.always_record = always
+    fly_in_main(entry, monkeypatch, site, platform)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+    mission = "bv_autonomy.missions.suas2026.suas2026"
+    monkeypatch.setattr(f"{mission}.LtdetrDetector", lambda thresholds: FakeDetector([]))
+    monkeypatch.setattr(f"{mission}.BvGcs", lambda drone, camera, video: NullGcs())
+    await entry.main(resume=False, record=asked)
+    assert (paths.SUAS2026_OUTPUT / "bags" / "flight_1.mcap").exists() is recorded
 
 
 @pytest.mark.parametrize("answer", ["", "n", "yes please"])
@@ -351,7 +370,7 @@ async def test_main_only_starts_when_the_operator_answers_y(site, drone, monkeyp
     calls = []
 
     class StandInMission:
-        def __init__(self, selected_site, state, platform):
+        def __init__(self, selected_site, state, platform, record):
             pass
 
         async def connect(self, resuming):
@@ -366,7 +385,7 @@ async def test_main_only_starts_when_the_operator_answers_y(site, drone, monkeyp
     fly_in_main(entry, monkeypatch, site, FakePlatform(drone))
     monkeypatch.setattr("builtins.input", lambda prompt="": answer)
     monkeypatch.setattr(entry, "Suas2026", StandInMission)
-    await entry.main(resume=False)
+    await entry.main(resume=False, record=False)
     assert calls == ["connected", "disconnected"]
 
 
