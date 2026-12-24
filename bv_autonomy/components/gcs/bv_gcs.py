@@ -26,7 +26,7 @@ from bv_autonomy import paths
 from bv_autonomy.components.camera import Camera
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.components.gcs.base import Gcs
-from bv_autonomy.types import Answer, ApprovalRequest, VideoSettings
+from bv_autonomy.types import Answer, ApprovalRequest, Screen, VideoSettings
 
 log = logging.getLogger(__name__)
 
@@ -117,13 +117,13 @@ class BvGcs(Gcs):
     def signal(self, name: str) -> asyncio.Event:
         return self._signals.setdefault(name, asyncio.Event())
 
-    def _state(self) -> dict:
+    def screen(self) -> Screen:
         """Returns everything the page shows: what the mission reported, the drone and when it was last heard from,
-        how much has come from the camera, the targets waiting for an answer and the rejected ones, and which
-        buttons are pressed.
+        how much has come from the camera, the targets waiting for an answer and the rejected ones with their
+        pictures, and which buttons are pressed.
         """
         pose = self._drone.pose()
-        return {
+        state = {
             **self._reports,
             "now": time.monotonic(),
             "drone": {
@@ -141,6 +141,7 @@ class BvGcs(Gcs):
             "seconds_to_answer": self._question.seconds_left() if self._question is not None else None,
             "pressed": [name for name, signal in self._signals.items() if signal.is_set()],
         }
+        return Screen(state, {_address(request): request.crop for request in self._waiting() + self._rejected()})
 
     def _waiting(self) -> list[ApprovalRequest]:
         """Returns the targets the operator can answer about."""
@@ -186,7 +187,7 @@ class BvGcs(Gcs):
         await page.prepare(request)
         log.debug("dashboard opened on %s", request.remote)
         while not page.closed:
-            await page.send_json(self._state())
+            await page.send_json(self.screen().state)
             with contextlib.suppress(asyncio.TimeoutError):
                 message = await page.receive(timeout=_STATE_PERIOD_S)
                 if message.type == WSMsgType.TEXT:
@@ -218,17 +219,22 @@ class BvGcs(Gcs):
 
 
 def _describe(request: ApprovalRequest) -> dict:
-    """Returns what the page shows about a target. The address of its picture changes whenever the picture does, so
-    the page knows to get the new one.
-    """
+    """Returns what the page shows about a target."""
     return {
         "id": request.id,
         "label": request.label,
         "position": asdict(request.position),
         "confidence": request.confidence,
         "hits": request.hits,
-        "picture": f"/crop/{request.id}.jpg?{hash(request.crop)}",
+        "picture": _address(request),
     }
+
+
+def _address(request: ApprovalRequest) -> str:
+    """Returns the address of a target's picture. It changes whenever the picture does, so the page gets the new
+    one.
+    """
+    return f"/crop/{request.id}.jpg?{hash(request.crop)}"
 
 
 def _shrink(image: np.ndarray, width: int, quality: int) -> bytes:

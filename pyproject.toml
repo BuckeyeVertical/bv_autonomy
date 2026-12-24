@@ -13,6 +13,8 @@ localizer = ["geographiclib", "scipy"]
 mavsdk = ["mavsdk>=4"]
 stitcher = ["piexif"]
 gcs = ["aiohttp"]
+recorder = ["mcap"]
+replay = ["av"]
 link = ["bv_link @ git+https://github.com/BuckeyeVertical/bv_link.git"]
 terrain = ["rasterio"]
 

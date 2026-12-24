@@ -8,14 +8,17 @@ import logging
 import math
 import threading
 import time
+from collections import deque
+from collections.abc import Callable
 
 from bv_autonomy.components.camera.base import Camera
 from bv_autonomy.components.camera.newest import Newest
-from bv_autonomy.types import Frame, Intrinsics, Pose, Received, Waypoint
+from bv_autonomy.types import Frame, Intrinsics, Picture, Pose, Received, Waypoint
 
 log = logging.getLogger(__name__)
 
 _STAMP_WAIT_S = 0.05
+_PTS_TOLERANCE_NS = 1_000_000
 
 LINK_SOURCE = "udpsrc port=5600 buffer-size=4194304 caps=video/mpegts,systemstream=true"
 JETSON_DECODER = "nvv4l2decoder ! nvvidconv ! video/x-raw,format=BGRx"
@@ -29,6 +32,8 @@ class LinkCamera(Camera):
     only the newest one. Frames stamped without a position or attitude are skipped, because the drone's
     current pose is late by however long the video took to arrive and would put targets in the wrong place.
     The stream doesn't carry the lens calibration, so it's given here.
+
+    A frame's time is when its picture arrived, before it was decoded, so a recording of the pictures matches it.
     """
 
     def __init__(self, intrinsics: Intrinsics, source: str = LINK_SOURCE, decoder: str = JETSON_DECODER):
@@ -41,11 +46,14 @@ class LinkCamera(Camera):
         self._thread: threading.Thread | None = None
         self._skipping = False
         self._newest = Newest()
+        self._arrivals: deque[tuple[int, float]] = deque()
+        self._receive_picture: Callable[[Picture], None] = lambda picture: None
 
     async def start(self) -> None:
         if self._thread is not None:
             return
-        self._receiver = _open(self._source, self._decoder)
+        self._receiver = _open(self._source, self._decoder, self._on_picture)
+        self._arrivals.clear()
         self._receiver.start()
         self._loop = asyncio.get_running_loop()
         self._thread = threading.Thread(target=self._receive_forever, name="link-camera", daemon=True)
@@ -73,11 +81,27 @@ class LinkCamera(Camera):
     def received(self) -> Received:
         return Received(self._newest.count, _bytes_received(self._receiver))
 
+    def tap(self, receive: Callable[[Picture], None]) -> bool:
+        self._receive_picture = receive
+        return True
+
+    def _on_picture(self, data: bytes, pts: int) -> None:
+        """Notes when a picture arrived, and hands it over before it's decoded. Runs on GStreamer's thread."""
+        arrived = time.monotonic()
+        self._arrivals.append((pts, arrived))
+        self._receive_picture(Picture(data, "h265", arrived))
+
+    def _arrival(self, pts: int) -> float:
+        """Returns when a decoded frame's picture arrived, forgetting the ones before it."""
+        while len(self._arrivals) > 1 and self._arrivals[1][0] <= pts + _PTS_TOLERANCE_NS:
+            self._arrivals.popleft()
+        return self._arrivals[0][1]
+
     def _receive_forever(self) -> None:
         for received in self._receiver.frames():
-            self._loop.call_soon_threadsafe(self._on_frame, received)
+            self._loop.call_soon_threadsafe(self._on_frame, received, self._arrival(received.pts_ns))
 
-    def _on_frame(self, received) -> None:
+    def _on_frame(self, received, arrived: float) -> None:
         pose = _pose(received.meta)
         if (pose is None) != self._skipping:
             self._skipping = pose is None
@@ -87,23 +111,38 @@ class LinkCamera(Camera):
             return
         self._newest.put(Frame(
             image=received.image,
-            time=time.monotonic(),
+            time=arrived,
             pose=pose,
             intrinsics=self._intrinsics,
             sequence=received.meta.frame_seq,
         ))
 
 
-def _open(source: str, decoder: str):
+def _open(source: str, decoder: str, on_picture: Callable[[bytes, int], None]):
     """Returns bv_link's receiver, which needs GStreamer and its Python bindings from the operating system.
 
     The source goes through an element that counts its bytes, because there are too many packets to count in Python.
+    Each picture is passed on with its timestamp just before the decoder, in the form players and Foxglove take:
+    whole, with the video's settings repeated at every key frame.
     """
     from bv_link.ground.receiver import Receiver
     from gi.repository import Gst
 
+    def on_buffer(_element, buffer):
+        on_picture(buffer.extract_dup(0, buffer.get_size()), buffer.pts)
+
+    def on_element(_pipeline, _parent, element):
+        if element.get_name() == "pictures":
+            element.connect("handoff", on_buffer)
+
     Gst.init(None)
-    return Receiver(f"{source} ! identity name=counter", decoder, _STAMP_WAIT_S, drop_frames=True)
+    receiver = Receiver(
+        f"{source} ! identity name=counter",
+        "h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au"
+        f" ! identity name=pictures signal-handoffs=true ! {decoder}",
+        _STAMP_WAIT_S, drop_frames=True)
+    receiver.pipeline.connect("deep-element-added", on_element)
+    return receiver
 
 
 def _bytes_received(receiver) -> int:

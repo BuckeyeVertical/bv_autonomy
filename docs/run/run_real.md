@@ -95,4 +95,5 @@ Without `--resume`, the mission starts over and moves the last run's outputs to
 
 ## Outputs
 
-Logs, frames and the stitched map are saved in `output/suas2026/` on the Jetson.
+Logs, frames and the stitched map are saved in `output/suas2026/` on the Jetson. So is a recording of the whole
+flight, in `output/suas2026/bags/`, which you can copy to a laptop and [play back](recordings.md).

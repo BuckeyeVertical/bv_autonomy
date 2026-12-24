@@ -16,6 +16,7 @@ from bv_autonomy.components.drone import PilotTookOver
 from bv_autonomy.components.gcs import BvGcs, NullGcs
 from bv_autonomy.components.platform import FakePlatform
 from bv_autonomy.components.platform.fake_world import Target
+from bv_autonomy.components.recorder import FakeRecorder
 from bv_autonomy.components.stitcher import FakeStitcher
 from bv_autonomy.geo import distance_m
 from bv_autonomy.missions.base import fly_until
@@ -51,6 +52,7 @@ def make_mission(drone, gcs, targets, tmp_path):
         mission = Suas2027(state, FakePlatform(drone, targets, small, fps=50), FakeDetector(targets), use_gcs)
         mission.stitcher = FakeStitcher(tmp_path / "map", keep_every=1)
         mission.gcs = gcs
+        mission.recorder = FakeRecorder()
         return mission
 
     return make
@@ -146,7 +148,7 @@ async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027,
     detector = FakeDetector([])
 
     class StandInMission:
-        def __init__(self, state, platform, picked, use_gcs):
+        def __init__(self, state, platform, picked, use_gcs, record):
             assert picked is detector and use_gcs is gcs_on
             assert state == MissionState.load() == (
                 saved if resume else MissionState.new(site_2027, "b", platform.intrinsics))
@@ -164,9 +166,24 @@ async def test_main_flies_the_picked_lap_or_the_saved_one(drone, lap, site_2027,
     monkeypatch.setattr("builtins.input", lambda prompt="": "y")
     monkeypatch.setattr(entry, "SITE", site_2027)
     monkeypatch.setattr(entry, "Suas2027", StandInMission)
-    await entry.main(FakePlatform(drone), detector, lap=None if resume else "b", resume=resume, use_gcs=gcs_on)
+    await entry.main(FakePlatform(drone), detector, lap=None if resume else "b", resume=resume, use_gcs=gcs_on,
+                     record=False)
     assert calls == ["connected", "started", "disconnected"]
     assert old_log.exists() is resume
+
+
+@pytest.mark.parametrize("options, asked", [([], False), (["--record"], True)])
+def test_a_recording_is_asked_for_by_name(monkeypatch, options, asked):
+    launched = []
+
+    def run(main):
+        launched.append(main.cr_frame.f_locals["record"])
+        main.close()
+
+    monkeypatch.setattr(asyncio, "run", run)
+    monkeypatch.setattr("sys.argv", ["suas2027", "--lap", "a", *options])
+    runpy.run_path(str(Path(sites.__file__).with_name("__main__.py")), run_name="__main__")
+    assert launched == [asked]
 
 
 def test_every_detector_can_be_picked_by_name():
@@ -368,7 +385,7 @@ async def test_targets_queue_up_and_can_be_answered_in_any_order(make_mission, t
     saved = MissionState.load()
     assert saved.rejected == [second]
     assert saved.delivered == Sighting("person", first.position)
-    assert [action[1:] for action in mission.payload.log] == [("release", PAYLOAD_SLOT)]
+    assert [action[1:] for action in mission.platform.payload.log] == [("release", PAYLOAD_SLOT)]
 
 
 async def test_deploying_leaves_the_scan_to_deliver_then_finishes_it_without_asking_again(make_mission, drone, targets,
@@ -623,13 +640,13 @@ async def test_sightings_of_a_rejected_target_go_to_it_instead_of_its_neighbor_o
 
 @pytest.mark.parametrize("use_gcs,expected", [(True, BvGcs), (False, NullGcs)])
 def test_the_dashboard_only_runs_with_the_gcs_on(drone, scan, use_gcs, expected):
-    assert type(Suas2027(scan, FakePlatform(drone), FakeDetector([]), use_gcs).gcs) is expected
+    assert type(Suas2027(scan, FakePlatform(drone), FakeDetector([]), use_gcs).gcs._gcs) is expected
 
 
 def test_the_dashboards_video_follows_the_platforms_settings(drone, scan):
     platform = FakePlatform(drone)
     platform.video = VideoSettings(max_fps=4)
-    assert Suas2027(scan, platform, FakeDetector([])).gcs._video is platform.video
+    assert Suas2027(scan, platform, FakeDetector([])).gcs._gcs._video is platform.video
 
 
 async def test_the_operator_is_shown_the_whole_flight(make_mission, gcs, targets, operator, scan):
@@ -678,7 +695,7 @@ async def test_with_the_gcs_off_the_whole_scan_is_flown_before_delivering(make_m
     to_start, drop = drone.gotos
     assert to_start == (route[0], TRANSIT_SPEED, SCAN_TOLERANCE)
     assert distance_m(drop[0], targets[0].position) < 2
-    assert [action[1:] for action in mission.payload.log] == [("release", PAYLOAD_SLOT)]
+    assert [action[1:] for action in mission.platform.payload.log] == [("release", PAYLOAD_SLOT)]
     assert distance_m(MissionState.load().delivered.position, targets[0].position) < 2
     assert not drone.in_air()
 
@@ -686,7 +703,7 @@ async def test_with_the_gcs_off_the_whole_scan_is_flown_before_delivering(make_m
 async def test_with_the_gcs_off_and_nothing_found_it_flies_home_without_a_drop(make_mission, drone, scan):
     mission = make_mission(scan, use_gcs=False)
     await asyncio.wait_for(await start(mission), 10)
-    assert mission.payload.log == []
+    assert mission.platform.payload.log == []
     assert MissionState.load().delivered is None
     assert not drone.in_air()
 

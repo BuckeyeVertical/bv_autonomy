@@ -2,7 +2,7 @@
 set -euo pipefail
 
 TORCH_INDEX="https://pypi.jetson-ai-lab.io/jp6/cu126"
-EXTRAS="dev,dfine,ltdetr,localizer,mavsdk,stitcher,gcs,terrain"
+EXTRAS="dev,dfine,ltdetr,localizer,mavsdk,stitcher,gcs,recorder,terrain"
 SYSTEM_CV2="/usr/lib/python3.10/dist-packages/cv2"
 
 cd "$(dirname "$0")/.."

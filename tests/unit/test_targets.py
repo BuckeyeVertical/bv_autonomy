@@ -60,8 +60,8 @@ async def test_approved_target_is_delivered_then_scan_carries_on_from_where_it_s
     assert distance_m(drop[0], request.position) < 0.01 and drop[0].alt == suas2026.SCAN_ALT
     assert back[1] == suas2026.TRANSIT_SPEED
     assert distance_m(back[0], slow_drone.held_at[0]) < 0.5
-    assert [action for _, action, _ in mission.payload.log] == ["release"]
-    assert mission.payload.log[0][2] == "bottle"
+    assert [action for _, action, _ in mission.platform.payload.log] == ["release"]
+    assert mission.platform.payload.log[0][2] == "bottle"
 
     saved = MissionState.load()
     assert saved.targets == []
@@ -96,7 +96,7 @@ async def test_rejected_spot_is_saved_and_the_scan_carries_on_from_where_it_held
     saved = MissionState.load()
     assert len(gcs.requests) == 1
     assert saved.targets == saved.delivered == []
-    assert mission.payload.log == []
+    assert mission.platform.payload.log == []
     assert len(saved.rejected) == 2
     assert all(distance_m(r.position, on_first_row) < 2.0 for r in saved.rejected)
     assert saved.scan_route == []
@@ -134,7 +134,7 @@ async def test_resume_delivers_an_approved_target_before_scanning(make_mission, 
     route = list(mission.state.scan_route)
     await fly(mission)
     assert distance_m(drone.gotos[0][0], tent) < 0.01
-    assert mission.payload.log[0][2] == "beacon"
+    assert mission.platform.payload.log[0][2] == "beacon"
     assert [t.label for t in MissionState.load().delivered] == ["tent"]
     assert drone.reached == route
 
