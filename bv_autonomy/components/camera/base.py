@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from bv_autonomy.types import Frame
+from bv_autonomy.types import Frame, Received
 
 
 class Camera(ABC):
@@ -20,3 +20,7 @@ class Camera(ABC):
 
         latest() still returns that frame, so this can watch the camera without taking frames from the mission.
         """
+
+    @abstractmethod
+    def received(self) -> Received:
+        """Returns how much has come from the camera so far, for the dashboard to tell how fast it's coming."""

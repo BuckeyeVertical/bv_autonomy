@@ -11,6 +11,7 @@ async def test_only_the_newest_item_is_kept_and_it_is_taken_once():
     newest.put(2)
     assert await newest.take(timeout=0) == 2
     assert await newest.take(timeout=0.001) is None
+    assert newest.count == 2
 
 
 async def test_taking_waits_for_the_next_item():

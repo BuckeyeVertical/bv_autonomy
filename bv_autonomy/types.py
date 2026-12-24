@@ -58,6 +58,16 @@ class Detection:
     frame: Frame
 
 
+@dataclass(frozen=True)
+class Received:
+    """How much has come from a camera so far: how many frames, and how many bytes they were sent as, or None if
+    the camera is plugged into this computer.
+    """
+
+    frames: int
+    bytes: int | None = None
+
+
 @dataclass
 class ApprovalRequest:
     """A target for the operator to approve. Its position is the average of `hits` sightings."""

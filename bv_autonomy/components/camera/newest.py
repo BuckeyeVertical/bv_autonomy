@@ -7,15 +7,18 @@ class Newest:
     """Keeps only the last item put in, so whoever reads it is never behind.
 
     One reader takes items, each of them once. Any number of others can wait for the next item without taking it.
+    `count` is how many have been put in so far.
     """
 
     def __init__(self):
+        self.count = 0
         self._item = None
         self._taken = True
         self._arrival = asyncio.Event()
 
     def put(self, item) -> None:
         """Replaces whatever is there."""
+        self.count += 1
         self._item, self._taken = item, False
         self._arrival.set()
         self._arrival = asyncio.Event()

@@ -10,7 +10,7 @@ import numpy as np
 from bv_autonomy.components.camera.base import Camera
 from bv_autonomy.components.camera.newest import Newest
 from bv_autonomy.components.drone import Drone
-from bv_autonomy.types import Frame, Intrinsics
+from bv_autonomy.types import Frame, Intrinsics, Received
 
 _REOPEN_DELAY_S = 1.0
 
@@ -66,6 +66,9 @@ class GstreamerCamera(Camera):
 
     async def next(self, timeout: float | None = None) -> Frame | None:
         return await self._newest.next(timeout)
+
+    def received(self) -> Received:
+        return Received(self._newest.count)
 
     def _capture_forever(self) -> None:
         while not self._stopping.is_set():
