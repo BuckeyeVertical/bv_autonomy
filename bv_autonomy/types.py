@@ -105,6 +105,14 @@ class ApprovalRequest:
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
+@dataclass(frozen=True)
+class Screen:
+    """Everything the operator's page shows: its state, and each picture on it by address."""
+
+    state: dict
+    pictures: dict[str, bytes]
+
+
 class Answer(NamedTuple):
     """What the operator said about one target: whether they approve it, or None if they take back rejecting it."""
 

@@ -217,7 +217,7 @@ async def test_only_the_first_answer_counts_until_the_mission_asks_again(server,
     asking = asyncio.create_task(server.ask([bush, hiker], timeout=0))
     await asyncio.sleep(0)
     server._on_message({"type": "answer", "target": bush.id, "approved": False})
-    assert [target["id"] for target in server._state()["targets"]] == [hiker.id]
+    assert [target["id"] for target in server.screen().state["targets"]] == [hiker.id]
     server._on_message({"type": "answer", "target": bush.id, "approved": True})
     server._on_message({"type": "answer", "target": hiker.id, "approved": True})
     assert await asking == Answer(bush, False)

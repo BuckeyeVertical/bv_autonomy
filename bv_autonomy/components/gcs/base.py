@@ -3,7 +3,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import asdict
 
-from bv_autonomy.types import Answer, ApprovalRequest, WaypointSequence
+from bv_autonomy.types import Answer, ApprovalRequest, Screen, WaypointSequence
 
 
 class Gcs(ABC):
@@ -45,3 +45,7 @@ class Gcs(ABC):
     @abstractmethod
     def signal(self, name: str) -> asyncio.Event:
         """Returns the event the operator sets with the named button. Clearing it makes the button ready again."""
+
+    @abstractmethod
+    def screen(self) -> Screen | None:
+        """Returns everything the operator is shown at the moment, or None if there's no operator."""

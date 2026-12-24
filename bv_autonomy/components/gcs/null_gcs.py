@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Sequence
 
 from bv_autonomy.components.gcs.base import Gcs
-from bv_autonomy.types import Answer, ApprovalRequest
+from bv_autonomy.types import Answer, ApprovalRequest, Screen
 
 
 class NullGcs(Gcs):
@@ -26,3 +26,6 @@ class NullGcs(Gcs):
 
     def signal(self, name: str) -> asyncio.Event:
         return self._signals.setdefault(name, asyncio.Event())
+
+    def screen(self) -> Screen | None:
+        return None
