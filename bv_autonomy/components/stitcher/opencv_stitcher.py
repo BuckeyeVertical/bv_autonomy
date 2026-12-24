@@ -41,6 +41,9 @@ class OpencvStitcher(Stitcher):
         self._match_confidence = match_confidence
         self._gap_width = gap_width
 
+    async def start(self) -> None:
+        pass
+
     def add(self, frame: Frame) -> None:
         self._recorder.add(frame)
 

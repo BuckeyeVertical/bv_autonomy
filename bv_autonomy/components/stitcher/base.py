@@ -6,6 +6,10 @@ from bv_autonomy.types import Frame, StitchProgress
 
 class Stitcher(ABC):
     @abstractmethod
+    async def start(self) -> None:
+        """Checks that the map can be built, raising if it can't, so that's known before the flight."""
+
+    @abstractmethod
     def add(self, frame: Frame) -> None:
         """Offers a frame for the map without waiting."""
 

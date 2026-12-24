@@ -39,6 +39,14 @@ class OdmStitcher(Stitcher):
         self._image = image
         self._container = f"bv-odm-{uuid.uuid4().hex[:8]}"
 
+    async def start(self) -> None:
+        process = await asyncio.create_subprocess_exec(
+            "docker", "image", "inspect", self._image,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        _, error = await process.communicate()
+        if process.returncode != 0:
+            raise RuntimeError(f"Docker can't run {self._image}, which builds the map: {error.decode().strip()}")
+
     def add(self, frame: Frame) -> None:
         self._recorder.add(frame)
 

@@ -164,6 +164,7 @@ class Suas2026(Mission):
         home = self.drone.home()
         log.info("drone home at %.6f, %.6f, battery %.0f%%", home.lat, home.lon, self.drone.battery() * 100)
         log.info("payload at rest and camera started")
+        await self.stitcher.start()
         if self.state.stitching is not None:
             self.stitcher.resume(self.state.stitching)
         started = time.monotonic()

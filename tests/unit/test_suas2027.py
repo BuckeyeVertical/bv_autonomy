@@ -2,6 +2,7 @@ import asyncio
 import runpy
 from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import cv2
 import numpy as np
@@ -636,6 +637,15 @@ async def test_sightings_of_a_rejected_target_go_to_it_instead_of_its_neighbor_o
     assert far.hits == 3 and distance_m(far.position, north(16)) < 0.01
     assert near.hits == 6 and distance_m(near.position, north(3)) < 0.01
     assert MissionState.load().rejected == [near]
+
+
+async def test_a_map_that_cant_be_built_is_found_out_before_the_flight(make_mission, drone, scan, monkeypatch):
+    mission = make_mission(scan)
+    monkeypatch.setattr(mission.stitcher, "start", AsyncMock(side_effect=RuntimeError("no Docker")))
+    with pytest.raises(RuntimeError, match="no Docker"):
+        await mission.connect()
+    await mission.disconnect()
+    assert drone.takeoffs == []
 
 
 @pytest.mark.parametrize("use_gcs,expected", [(True, BvGcs), (False, NullGcs)])

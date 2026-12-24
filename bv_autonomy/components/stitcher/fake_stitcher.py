@@ -21,6 +21,9 @@ class FakeStitcher(Stitcher):
         self._offered = 0
         self.thumbnails: list[np.ndarray] = []
 
+    async def start(self) -> None:
+        pass
+
     def add(self, frame: Frame) -> None:
         self._offered += 1
         if (self._offered - 1) % self._keep_every:
