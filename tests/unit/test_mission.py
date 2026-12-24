@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import asdict
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,8 +9,8 @@ from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
 from bv_autonomy.components.drone import PilotTookOver
 from bv_autonomy.components.platform import FakePlatform, Platform
 from bv_autonomy.missions.suas2026 import MissionState, Site
-from bv_autonomy.missions.suas2026.suas2026 import MIN_BATTERY
-from bv_autonomy.types import WaypointSequence
+from bv_autonomy.missions.suas2026.suas2026 import LAP_SPEED, MIN_BATTERY
+from bv_autonomy.types import VideoSettings, WaypointSequence
 
 
 def fly_in_main(entry, monkeypatch, site, platform):
@@ -36,15 +37,9 @@ async def test_fresh_run_flies_full_route_and_reports_progress(make_mission, dro
     assert drone.takeoffs == [expected[0].alt]
     assert drone.reached == expected + scan
     assert mission.state == MissionState.load() == MissionState(lap_route=[], scan_route=[], returning=True)
-    expected_progress = []
-    for i in range(len(expected) + 1):
-        expected_progress.append({
-            "phase": "lap", "completed": i, "total": len(expected),
-            "target": i + 1 if i < len(expected) else None,
-            "segment_start": [expected[i - 1].lat, expected[i - 1].lon] if i else None,
-            "segment_end": [expected[i].lat, expected[i].lon] if i < len(expected) else None,
-        })
-    assert [p for p in gcs.progress if p["phase"] == "lap"] == expected_progress
+    route = [asdict(point) for point in expected]
+    assert [p for p in gcs.progress if p["phase"] == "lap"] == [
+        {"phase": "lap", "route": route, "completed": i, "speed": LAP_SPEED} for i in range(len(expected) + 1)]
 
 
 async def test_cancel_and_resume_in_air_has_no_repeats_or_gaps(make_mission, drone, gcs):
@@ -260,7 +255,7 @@ async def test_main_saves_selected_state_before_connect(site, drone, monkeypatch
 async def test_mission_ends_by_returning_home_and_landing(make_mission, drone, gcs):
     mission = make_mission()
     await asyncio.wait_for(mission.start(), 2)
-    assert gcs.reports[-1] == ("mission_state", "return")
+    assert gcs.reported("mission_state") == ["takeoff", "lap", "scan", "return", "landed"]
     assert not drone.in_air()
     assert not drone.is_armed()
     home = drone.home()
@@ -316,12 +311,12 @@ def test_the_map_is_written_under_the_missions_stitching_folder(site, drone):
     assert mission.stitcher._output_dir == paths.SUAS2026_OUTPUT / "stitching"
 
 
-def test_the_dashboards_video_keeps_to_the_platforms_limit(site, drone):
+def test_the_dashboards_video_follows_the_platforms_settings(site, drone):
     from bv_autonomy.missions.suas2026 import Suas2026
 
     platform = FakePlatform(drone)
-    platform.max_video_fps = 4
-    assert Suas2026(site, MissionState.new(site, BEVY_INTRINSICS), platform).gcs._video_period == 1 / 4
+    platform.video = VideoSettings(max_fps=4)
+    assert Suas2026(site, MissionState.new(site, BEVY_INTRINSICS), platform).gcs._video is platform.video
 
 
 async def test_main_disconnects_even_when_the_mission_fails(site, drone, monkeypatch):

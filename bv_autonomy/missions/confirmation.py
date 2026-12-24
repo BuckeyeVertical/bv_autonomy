@@ -34,15 +34,19 @@ class ConfirmationWindow:
         self._hits = hits
         self._radius_m = radius_m
         self._frames: deque[list[Sighting]] = deque(maxlen=frames)
+        self._checked = 0
+        self.clear()
 
     def clear(self) -> None:
-        self._frames.clear()
+        """Fills the window with frames that saw nothing, which is how it starts."""
+        self._frames.extend([] for _ in range(self._frames.maxlen))
 
     def add(self, sightings: list[Sighting]) -> list[tuple[Sighting, list[Sighting]]]:
         """Adds one frame's sightings and returns the targets now confirmed, each at the average position of its
         hits and followed by those hits, one from each frame that saw it.
         """
         self._frames.append(sightings)
+        self._checked += 1
         groups = [self._group_around(sighting) for frame in self._frames for sighting in frame
                   if sighting.label in self._labels]
         confirmed: list[tuple[Sighting, list[Sighting]]] = []
@@ -76,20 +80,20 @@ class ConfirmationWindow:
                          for label in self._labels)
 
     def summary(self, found: Collection[str] = ()) -> dict:
-        """Returns the window's current state for the dashboard, marking the labels already found."""
+        """Returns how close each label is to being confirmed, for the dashboard, without the ones already found, and
+        how many frames have been checked so far.
+        """
         return {
+            "checked": self._checked,
             "required": self._hits,
-            "window": self._frames.maxlen,
-            "frames": len(self._frames),
-            "classes": [
-                {"name": label, "confirmed": label in found, "hits": self._hits_of(label)}
-                for label in self._labels
-            ],
+            "seen": {label: self._hits_of(label) for label in self._labels if label not in found},
         }
 
     def _hits_of(self, label: str) -> list[bool]:
-        """Returns whether each of the recent frames saw the label, oldest first."""
-        return [any(s.label == label for s in frame) for frame in self._frames]
+        """Returns whether each of the recent frames saw the label, oldest first, at the place most of them saw it."""
+        places = [[any(self._same_place(sighting, center) for sighting in frame) for frame in self._frames]
+                  for frame in self._frames for center in frame if center.label == label]
+        return max(places, key=sum, default=[False] * len(self._frames))
 
 
 def _centroid(points: list[Waypoint]) -> Waypoint:

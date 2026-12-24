@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from bv_autonomy.geo import distance_m
@@ -61,19 +63,15 @@ def test_clear_forgets_earlier_hits(window):
     window.add([Sighting("person", near(0))])
     window.clear()
     assert window.add([Sighting("person", near(0))]) == []
-    assert window.summary()["frames"] == 1
 
 
-def test_summary_matches_dashboard_format(window):
-    window.add([Sighting("person", near(0))])
-    window.add([])
-    assert window.summary({"tent"}) == {
-        "required": 2, "window": 5, "frames": 2,
-        "classes": [
-            {"name": "person", "confirmed": False, "hits": [True, False]},
-            {"name": "tent", "confirmed": True, "hits": [False, False]},
-        ],
-    }
+def test_summary_shows_which_frames_saw_each_label_still_being_looked_for(window):
+    window.add([Sighting("person", near(0)), Sighting("tent", near(50))])
+    window.add([Sighting("tent", near(50))])
+    person, tent = [False, False, False, True, False], [False, False, False, True, True]
+    summary = window.summary()
+    assert summary["required"] == 2 and summary["seen"] == {"person": person, "tent": tent}
+    assert window.summary({"tent"})["seen"] == {"person": person}
 
 
 @pytest.mark.parametrize("hits,frames", [(0, 5), (6, 5)])
@@ -119,6 +117,22 @@ def test_a_false_sighting_beside_a_target_does_not_hide_it(three_of_five, false_
 
 def test_scattered_false_sightings_never_confirm(three_of_five):
     assert not any(three_of_five.add(people(m)) for m in (0, 30, 60, 90, 120, 150))
+
+
+def test_summary_counts_only_the_sightings_at_one_place(three_of_five):
+    for frame in (people(0), people(40), people(1, 80), []):
+        three_of_five.add(frame)
+    assert three_of_five.summary()["seen"] == {"person": [False, True, False, True, False]}
+
+
+def test_the_summary_has_enough_hits_exactly_when_a_target_is_confirmed(three_of_five):
+    rng, outcomes = random.Random(0), []
+    for _ in range(300):
+        confirmed = three_of_five.add(people(*rng.choices((0, 8, 30, 36, 90), k=rng.randrange(3))))
+        hits = sum(three_of_five.summary()["seen"]["person"])
+        assert (hits >= 3) == bool(confirmed)
+        outcomes.append(bool(confirmed))
+    assert 50 < sum(outcomes) < 250
 
 
 def test_targets_in_view_together_are_both_confirmed_whatever_their_order(three_of_five):

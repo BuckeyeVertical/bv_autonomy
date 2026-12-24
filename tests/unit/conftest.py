@@ -16,10 +16,14 @@ from bv_autonomy.components.stitcher import FakeStitcher
 from bv_autonomy.missions import base
 from bv_autonomy.missions.suas2026 import MissionState, Site, Suas2026
 from bv_autonomy.missions.suas2027 import MissionState as MissionState2027
-from bv_autonomy.types import Frame, Intrinsics, Pose, Waypoint, WaypointSequence
+from bv_autonomy.types import Answer, Frame, Intrinsics, Pose, Waypoint, WaypointSequence
 
 
 class RecordingGcs(NullGcs):
+    """Remembers what it's told. The operator gives the same answer every time, or never does if the question has
+    no time limit.
+    """
+
     def __init__(self):
         super().__init__()
         self.reports = []
@@ -31,13 +35,20 @@ class RecordingGcs(NullGcs):
         self.reports.append((name, value))
         self.changed.set()
 
-    async def ask(self, request, timeout):
+    async def ask(self, requests, timeout, rejected=()):
+        if not timeout:
+            await asyncio.Event().wait()
+        [request] = requests
         self.requests.append((request, timeout))
-        return self.answer
+        return None if self.answer is None else Answer(request, self.answer)
+
+    def reported(self, wanted):
+        """Returns every value reported under a name, oldest first."""
+        return [value for name, value in self.reports if name == wanted]
 
     @property
     def progress(self):
-        return [value for name, value in self.reports if name == "path_progress"]
+        return self.reported("path_progress")
 
     async def wait_reached(self, reached):
         async def until_reached():

@@ -2,7 +2,7 @@ from bv_autonomy.components.camera import LinkCamera, Rx0Camera
 from bv_autonomy.components.camera.rx0_camera import RX0_INTRINSICS
 from bv_autonomy.components.drone import MavsdkDrone
 from bv_autonomy.components.payload import WinchPayload
-from bv_autonomy.components.platform.base import GROUND_ADDRESS, ONBOARD_ADDRESS, ONBOARD_VIDEO_FPS, Platform
+from bv_autonomy.components.platform.base import GROUND_ADDRESS, ONBOARD_ADDRESS, ONBOARD_VIDEO, Platform
 
 
 class CompDronePlatform(Platform):
@@ -16,6 +16,6 @@ class CompDronePlatform(Platform):
         else:
             self.drone = MavsdkDrone(address or ONBOARD_ADDRESS)
             self.camera = Rx0Camera(self.drone)
-            self.max_video_fps = ONBOARD_VIDEO_FPS
+            self.video = ONBOARD_VIDEO
         self.payload = WinchPayload(self.drone)
         self.intrinsics = RX0_INTRINSICS

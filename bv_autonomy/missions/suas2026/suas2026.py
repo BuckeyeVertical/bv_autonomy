@@ -119,7 +119,7 @@ class Suas2026(Mission):
         self.detector = LtdetrDetector(thresholds=DETECTION_THRESHOLDS)
         self.localizer = GimbalNadirLocalizer()
         self.stitcher = OpencvStitcher(output_dir=paths.SUAS2026_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
-        self.gcs = BvGcs(self.drone, self.camera, platform.max_video_fps)
+        self.gcs = BvGcs(self.drone, self.camera, platform.video)
         self.window = ConfirmationWindow(TARGET_LABELS, CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)
 
     async def run(self):
@@ -190,6 +190,7 @@ class Suas2026(Mission):
         self.gcs.report("mission_state", "takeoff")
         log.info("taking off to %.1f m", alt)
         await self.drone.arm()
+        self.gcs.report("took_off", time.monotonic())
         await self.drone.takeoff(alt)
 
     async def laps(self, route: WaypointSequence, speed: float, tolerance: float):
@@ -204,7 +205,7 @@ class Suas2026(Mission):
         def record_progress(reached: int):
             if reached:
                 log.debug("lap point %d of %d", reached, len(route))
-            self.gcs.report_progress("lap", route, reached)
+            self.gcs.report_progress("lap", route, reached, speed)
             self.state.lap_route = WaypointSequence(route[reached:])
             self.state.save()
 
@@ -238,12 +239,15 @@ class Suas2026(Mission):
         def record_progress(reached: int):
             if reached:
                 log.debug("scan point %d of %d", reached, len(route))
-            self.gcs.report_progress("scan", route, reached)
+            self.gcs.report_progress("scan", route, reached, speed)
             self.state.scan_route = WaypointSequence(route[max(reached - 1, 0):] if reached < len(route) else [])
             self.state.save()
 
         flight = self.drone.fly_mission(route, speed, tolerance, on_progress=record_progress)
-        target = await fly_until(flight, self.watch())
+        try:
+            target = await fly_until(flight, self.watch())
+        finally:
+            self.gcs.report("confirm_window", None)
         if target is None:
             log.info("scan done")
         return target
@@ -313,8 +317,8 @@ class Suas2026(Mission):
                  detection.confidence, position.lat, position.lon, distance_m(position, target.position))
         request = ApprovalRequest(target.label, position, detection.confidence, annotated_crop(detection))
         log.info("asking the operator about the %s, %.0f s to answer", target.label, APPROVAL_TIMEOUT_S)
-        answer = await self.gcs.ask(request, APPROVAL_TIMEOUT_S)
-        if answer is False:
+        answer = await self.gcs.ask([request], APPROVAL_TIMEOUT_S)
+        if answer and not answer.approved:
             log.info("operator rejected the %s at %.6f, %.6f", target.label, position.lat, position.lon)
             self.state.rejected += [target, Sighting(target.label, position)]
         else:
@@ -367,9 +371,11 @@ class Suas2026(Mission):
         except BaseException:
             stitching.cancel()
             raise
+        self.gcs.report("mission_state", "landed")
         log.info("landed")
         try:
             path, seconds = await stitching
+            self.gcs.report("map", str(path))
             log.info("map saved to %s, stitched in %.0f s", path, seconds)
         except Exception:
             log.exception("could not build the map")

@@ -27,7 +27,7 @@ async def test_return_home_during_laps_skips_the_rest_and_lands(make_mission, dr
     assert 0 < len(drone.reached) < len(laps)
     assert saved.returning
     assert saved.scan_route
-    assert gcs.reports[-1] == ("mission_state", "return")
+    assert gcs.reported("mission_state") == ["takeoff", "lap", "return", "landed"]
     assert not drone.in_air()
 
 

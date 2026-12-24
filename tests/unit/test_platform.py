@@ -9,7 +9,8 @@ from bv_autonomy.components.payload import FakePayload, WinchPayload
 from bv_autonomy.components.platform import (
     CompDronePlatform, FakePlatform, SimPlatform, X650Platform, sim_platform,
 )
-from bv_autonomy.components.platform.base import GROUND_ADDRESS, ONBOARD_ADDRESS, ONBOARD_VIDEO_FPS
+from bv_autonomy.components.platform.base import GROUND_ADDRESS, ONBOARD_ADDRESS, ONBOARD_VIDEO
+from bv_autonomy.types import VideoSettings
 
 AIRCRAFT = [
     (CompDronePlatform, Rx0Camera, RX0_INTRINSICS, WinchPayload),
@@ -23,7 +24,7 @@ def test_sim_platform_flies_px4_sitl_with_bevys_camera():
     assert platform.drone._address == sim_platform.default_connection()
     assert isinstance(platform.camera, BevyCamera) and platform.camera._drone is platform.drone
     assert platform.intrinsics is BEVY_INTRINSICS
-    assert platform.max_video_fps is None
+    assert platform.video == VideoSettings()
 
 
 def test_fake_platform_shares_its_drone_with_the_camera(drone):
@@ -90,17 +91,17 @@ def test_an_aircraft_flies_on_board_by_default(aircraft, camera, intrinsics, pay
     platform = aircraft()
     assert platform.drone._address == ONBOARD_ADDRESS
     assert type(platform.camera) is camera and platform.camera._drone is platform.drone
-    assert platform.max_video_fps == ONBOARD_VIDEO_FPS
+    assert platform.video is ONBOARD_VIDEO
     assert platform.intrinsics is intrinsics
     assert type(platform.payload) is payload
 
 
 @pytest.mark.parametrize("aircraft,camera,intrinsics,payload", AIRCRAFT)
-def test_offboard_changes_only_the_address_where_frames_come_from_and_the_video_limit(aircraft, camera, intrinsics, payload):
+def test_offboard_changes_only_the_address_where_frames_come_from_and_the_video(aircraft, camera, intrinsics, payload):
     platform = aircraft(offboard=True)
     assert platform.drone._address == GROUND_ADDRESS
     assert type(platform.camera) is LinkCamera and platform.camera._intrinsics is intrinsics
-    assert platform.max_video_fps is None
+    assert platform.video == VideoSettings()
     assert platform.intrinsics is intrinsics
     assert type(platform.payload) is payload
 
