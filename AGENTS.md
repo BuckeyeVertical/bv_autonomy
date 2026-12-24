@@ -19,8 +19,8 @@ Tests: `uv run pytest`.
 Hardware checks (Pixhawk, camera, detector), run by hand, never in CI: `uv run pytest tests/hardware -s` (`--platform x650|sim` for the X650 or bv_bevy).
 
 Every component has a fake next to its real implementations (`FakeDrone`, `FakeCamera`,
-`FakeDetector`, `FakePayload`, `FakeStitcher`, `NullGcs`, `FakePlatform`). Use them to run mission logic on
-a laptop in seconds before going to the simulator.
+`FakeDetector`, `FakePayload`, `FakeStitcher`, `NullGcs`, `FakeRecorder`, `FakePlatform`). Use them to run
+mission logic on a laptop in seconds before going to the simulator.
 
 ## Simulator
 

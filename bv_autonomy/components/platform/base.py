@@ -31,7 +31,9 @@ class Platform(ABC):
     """What a mission flies with: the parts that differ between the simulator and the aircraft.
 
     Implementations set these in their constructor. The dashboard's video is sharp by default, and has to be kept
-    small when the computer is on board, where it shares the radio.
+    small when the computer is on board, where it shares the radio. sim_state is the address of the simulator's own
+    record of where everything is, which an aircraft doesn't have. Flights are always recorded, except on a
+    platform that turns always_record off, where a run is only recorded if it's asked for.
     """
 
     drone: Drone
@@ -39,6 +41,8 @@ class Platform(ABC):
     payload: Payload
     intrinsics: Intrinsics
     video: VideoSettings = VideoSettings()
+    sim_state: tuple[str, int] | None = None
+    always_record: bool = True
 
     async def start(self) -> None:
         """Connects the drone, then puts the payload at rest and starts the camera, which both need it."""

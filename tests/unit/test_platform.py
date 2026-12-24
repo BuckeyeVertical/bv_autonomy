@@ -25,6 +25,7 @@ def test_sim_platform_flies_px4_sitl_with_bevys_camera():
     assert isinstance(platform.camera, BevyCamera) and platform.camera._drone is platform.drone
     assert platform.intrinsics is BEVY_INTRINSICS
     assert platform.video == VideoSettings()
+    assert not platform.always_record
 
 
 def test_fake_platform_shares_its_drone_with_the_camera(drone):
@@ -92,6 +93,7 @@ def test_an_aircraft_flies_on_board_by_default(aircraft, camera, intrinsics, pay
     assert platform.drone._address == ONBOARD_ADDRESS
     assert type(platform.camera) is camera and platform.camera._drone is platform.drone
     assert platform.video is ONBOARD_VIDEO
+    assert platform.always_record
     assert platform.intrinsics is intrinsics
     assert type(platform.payload) is payload
 
@@ -102,6 +104,7 @@ def test_offboard_changes_only_the_address_where_frames_come_from_and_the_video(
     assert platform.drone._address == GROUND_ADDRESS
     assert type(platform.camera) is LinkCamera and platform.camera._intrinsics is intrinsics
     assert platform.video == VideoSettings()
+    assert platform.always_record
     assert platform.intrinsics is intrinsics
     assert type(platform.payload) is payload
 

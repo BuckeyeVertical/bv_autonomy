@@ -28,3 +28,5 @@ class SimPlatform(Platform):
         self.camera = BevyCamera(self.drone)
         self.payload = FakePayload()
         self.intrinsics = BEVY_INTRINSICS
+        self.sim_state = ("127.0.0.1", 7001)
+        self.always_record = False
