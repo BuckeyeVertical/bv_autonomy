@@ -182,7 +182,7 @@ class MavsdkDrone(Drone):
     async def hold(self) -> None:
         """Switches PX4 to hold and waits for the drone to come to a stop."""
         await self._command(self._action.hold, lambda: self._flight_mode == FlightMode.HOLD, "hold")
-        await self._wait(lambda: self._ground_speed() < 0.3, 15, "the drone to stop")
+        await self._wait(lambda: self.speed() < 0.3, 15, "the drone to stop")
 
     async def land(self) -> None:
         await self._command(
@@ -222,6 +222,9 @@ class MavsdkDrone(Drone):
 
     def heading(self) -> float:
         return self._attitude.yaw_deg % 360.0
+
+    def speed(self) -> float:
+        return math.hypot(self._velocity.north_m_s, self._velocity.east_m_s)
 
     def home(self) -> Waypoint:
         return Waypoint(self._home.latitude_deg, self._home.longitude_deg, 0.0)
@@ -342,9 +345,6 @@ class MavsdkDrone(Drone):
     async def _watch(self, stream, handle) -> None:
         async for value in stream:
             handle(value)
-
-    def _ground_speed(self) -> float:
-        return math.hypot(self._velocity.north_m_s, self._velocity.east_m_s)
 
     def _set(self, name: str):
         return lambda value: setattr(self, name, value)

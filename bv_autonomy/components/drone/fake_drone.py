@@ -25,6 +25,7 @@ class FakeDrone(Drone):
         self._home = Waypoint(home.lat, home.lon, 0.0)
         self._position = Waypoint(home.lat, home.lon, 0.0)
         self._yaw = 0.0
+        self._ground_speed = 0.0
         self._default_speed = speed
         self._climb_rate = climb_rate
         self._speedup = speedup
@@ -112,6 +113,9 @@ class FakeDrone(Drone):
     def heading(self) -> float:
         return math.degrees(self._yaw) % 360.0
 
+    def speed(self) -> float:
+        return self._ground_speed if self._target is not None else 0.0
+
     def home(self) -> Waypoint:
         return Waypoint(self._home.lat, self._home.lon, 0.0)
 
@@ -161,6 +165,7 @@ class FakeDrone(Drone):
             east, north = offset_m(p, target)
             horizontal = math.hypot(east, north)
             step = min(1.0, self._speed * dt / horizontal) if horizontal > 1e-6 else 1.0
+            self._ground_speed = horizontal * step / dt
             climb = max(-self._climb_rate * dt, min(self._climb_rate * dt, target.alt - p.alt))
             if horizontal > 0.5:
                 self._yaw = math.atan2(east, north)

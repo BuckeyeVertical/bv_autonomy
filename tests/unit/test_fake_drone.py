@@ -46,6 +46,15 @@ async def test_fly_mission_reports_each_point_in_order(airborne, site):
     assert distance_3d_m(airborne.position(), site.laps[-1]) <= 1
 
 
+async def test_speed_is_over_the_ground_however_fast_it_climbs(airborne):
+    airborne._speedup = 1
+    start = airborne.position()
+    flying = asyncio.create_task(airborne.goto(Waypoint(start.lat + 1, start.lon, start.alt + 50), speed=7))
+    await asyncio.sleep(0.1)
+    assert airborne.speed() == pytest.approx(7)
+    flying.cancel()
+
+
 async def test_hold_stops_partway_and_fly_mission_returns(airborne):
     start = airborne.position()
     far = Waypoint(start.lat + 1, start.lon, start.alt)
@@ -57,6 +66,7 @@ async def test_hold_stops_partway_and_fly_mission_returns(airborne):
 
     await asyncio.wait_for(until_moving(), 2)
     await airborne.hold()
+    assert airborne.speed() == 0
     stopped = airborne.position()
     await asyncio.wait_for(task, 2)
     await asyncio.sleep(0.03)

@@ -67,6 +67,10 @@ class Drone(ABC):
         """Returns the direction the drone faces, in degrees clockwise from north."""
 
     @abstractmethod
+    def speed(self) -> float:
+        """Returns how fast the drone is moving over the ground, in meters per second."""
+
+    @abstractmethod
     def home(self) -> Waypoint:
         """Returns the home position."""
 
