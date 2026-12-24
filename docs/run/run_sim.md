@@ -40,7 +40,13 @@ sends the drone somewhere has to be held for a second, so a stray click does not
 
 ## SUAS 2027
 
-Name the version of the lap to fly from `bv_autonomy/missions/suas2027/sites.py`:
+Its map is built with OpenDroneMap in Docker. Download it once:
+
+```bash
+docker pull opendronemap/odm
+```
+
+Then name the version of the lap to fly from `bv_autonomy/missions/suas2027/sites.py`:
 
 ```bash
 uv run python -m bv_autonomy.missions.suas2027 --lap a
@@ -64,7 +70,8 @@ a real model on the simulator's camera instead, add `--detector dfine` or `--det
 the whole frame at once, so from the scan height the hiker is too small for them to find, and on a Mac their
 timing doesn't match the Jetson's.
 
-Resuming it with `--resume` starts the lap it was on again. Its outputs are in `output/suas2027/`.
+Resuming it with `--resume` starts the lap it was on again. Its outputs are in `output/suas2027/`, with the map in
+`stitching/project/odm_orthophoto/odm_orthophoto.png`. The simulator's grass repeats, so expect a poor map from it.
 
 ## Stopping and resuming
 

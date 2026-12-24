@@ -56,6 +56,13 @@ up to about 5 Mbit/s of the radio while the page is open.
 
 ## SUAS 2027
 
+Its map is built with OpenDroneMap in Docker, on whichever computer runs the mission. Download it there while you
+have internet, because the mission won't start without it:
+
+```bash
+docker pull opendronemap/odm
+```
+
 Set `SITE` in `bv_autonomy/missions/suas2027/__main__.py`, then name the aircraft when you run it:
 
 ```bash

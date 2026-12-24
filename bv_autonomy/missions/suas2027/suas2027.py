@@ -13,7 +13,7 @@ from bv_autonomy.components.localizer import GimbalNadirLocalizer
 from bv_autonomy.components.path_planner import SPathPlanner
 from bv_autonomy.components.platform import Platform, stop_all
 from bv_autonomy.components.recorder import McapRecorder, NullRecorder, RecordedDetector, RecordedGcs, RecordedPayload
-from bv_autonomy.components.stitcher import OpencvStitcher
+from bv_autonomy.components.stitcher import OdmStitcher
 from bv_autonomy.geo import distance_m
 from bv_autonomy.missions import base
 from bv_autonomy.missions.base import Mission, fly_until
@@ -33,6 +33,7 @@ LAP_TOLERANCE = 25.0
 
 SCAN_ALT = 200 * FEET
 SCAN_OVERLAP = 0.5
+MAP_PHOTO_OVERLAP = 0.8
 SCAN_SPEED = 15.0
 SCAN_TOLERANCE = 1.0
 TRANSIT_SPEED = 10.0
@@ -134,7 +135,7 @@ class Suas2027(Mission):
         self.payload = RecordedPayload(platform.payload, self.recorder)
         self.detector = RecordedDetector(detector, self.recorder)
         self.localizer = GimbalNadirLocalizer()
-        self.stitcher = OpencvStitcher(output_dir=paths.SUAS2027_OUTPUT / "stitching", overlap=SCAN_OVERLAP)
+        self.stitcher = OdmStitcher(output_dir=paths.SUAS2027_OUTPUT / "stitching", overlap=MAP_PHOTO_OVERLAP)
         self.gcs = RecordedGcs(BvGcs(self.drone, self.camera, platform.video) if use_gcs else NullGcs(), self.recorder)
         self.find_target = self.find_with_operator if use_gcs else self.find_alone
         self.window = ConfirmationWindow([HIKER], CONFIRM_HITS, CONFIRM_FRAMES, CONFIRM_RADIUS_M)

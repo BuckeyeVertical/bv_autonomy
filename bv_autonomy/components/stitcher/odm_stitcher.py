@@ -26,12 +26,15 @@ class OdmStitcher(Stitcher):
     def __init__(
         self,
         output_dir: str | Path | None = None,
-        overlap: float = 0.35,
+        overlap: float = 0.8,
         terrain: Terrain | None = None,
         orthophoto_resolution_cm: float = 2.2,
         image: str = "opendronemap/odm",
     ):
-        """Sets up a stitcher that saves geotagged frames for ODM to build the map from."""
+        """Sets up a stitcher that saves geotagged frames for ODM to build the map from.
+
+        ODM leaves out photos that overlap too little with their neighbors: at 40% it left holes in the map.
+        """
         output_dir = Path(output_dir) if output_dir is not None else paths.new_run_dir("odm")
         self._project = output_dir / "project"
         self._recorder = FrameRecorder(self._project / "images", overlap, terrain)
@@ -69,7 +72,10 @@ class OdmStitcher(Stitcher):
 
 async def run_odm(project: Path, orthophoto_resolution_cm: float = 2.2, image: str = "opendronemap/odm",
                   container: str | None = None) -> Path:
-    """Runs ODM on a project's images and returns the path to the map it makes, stopping ODM if cancelled."""
+    """Runs ODM on a project's images and returns the path to the map it makes, stopping ODM if cancelled.
+
+    It skips ODM's 3D model, which takes about half the time and much less memory and leaves the map as sharp.
+    """
     project = Path(project).resolve()
     if shutil.which("docker") is None:
         raise RuntimeError("Docker is needed to run ODM but wasn't found")
@@ -81,6 +87,7 @@ async def run_odm(project: Path, orthophoto_resolution_cm: float = 2.2, image: s
         "--project-path", "/datasets",
         "--orthophoto-resolution", str(orthophoto_resolution_cm),
         "--orthophoto-png",
+        "--fast-orthophoto",
         "--rerun-all",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
