@@ -27,10 +27,13 @@ def stamp(sequence=1, **changes):
 
 
 class StandInReceiver:
-    """Stands in for bv_link's receiver, handing over the frames a test sends until it's stopped."""
+    """Stands in for bv_link's receiver, handing over each picture a test sends and then its frame, until it's
+    stopped.
+    """
 
-    def __init__(self):
+    def __init__(self, on_picture):
         self.started = self.stopped = False
+        self._on_picture = on_picture
         self.bytes = 0
         self._frames = queue.Queue()
 
@@ -47,16 +50,20 @@ class StandInReceiver:
     def waiting(self):
         return not self._frames.empty()
 
-    def send(self, meta, width=16, height=12):
-        self._frames.put(SimpleNamespace(image=np.zeros((height, width, 3), np.uint8), meta=meta))
+    def send(self, meta, width=16, height=12, pts=0, picture=b""):
+        self._on_picture(picture, pts)
+        self.decode(meta, width, height, pts)
+
+    def decode(self, meta, width=16, height=12, pts=0):
+        self._frames.put(SimpleNamespace(image=np.zeros((height, width, 3), np.uint8), meta=meta, pts_ns=pts))
 
 
 @pytest.fixture
 def receivers(monkeypatch):
     opened = []
 
-    def open_receiver(source, decoder):
-        opened.append(StandInReceiver())
+    def open_receiver(source, decoder, on_picture):
+        opened.append(StandInReceiver(on_picture))
         return opened[-1]
 
     monkeypatch.setattr(link_camera, "_open", open_receiver)
@@ -117,6 +124,20 @@ async def test_video_counts_as_received_even_when_no_frame_can_be_used(camera, r
     receivers[0].send(stamp(2))
     assert await camera.latest(timeout=2) is not None
     assert camera.received() == Received(1, 5000)
+
+
+async def test_a_recording_gets_every_picture_as_sent_with_the_time_of_its_frame(camera, receivers):
+    pictures = []
+    assert camera.tap(pictures.append)
+    for sequence, pts in ((1, 0), (2, 125_000_000), (3, 250_000_000)):
+        receivers[0]._on_picture(b"video %d" % sequence, pts)
+        await asyncio.sleep(0.01)
+    assert [(picture.data, picture.encoding) for picture in pictures] == [
+        (b"video 1", "h265"), (b"video 2", "h265"), (b"video 3", "h265")]
+    receivers[0].decode(stamp(2), pts=125_000_400)
+    assert (await camera.latest(timeout=2)).time == pictures[1].time
+    receivers[0].decode(stamp(3), pts=250_000_000)
+    assert (await camera.latest(timeout=2)).time == pictures[2].time
 
 
 @pytest.mark.parametrize("unusable", [None, stamp(1, status=NO_POSITION), stamp(1, status=NO_ATTITUDE)])

@@ -61,6 +61,17 @@ class Detection:
 
 
 @dataclass(frozen=True)
+class Picture:
+    """A picture as it was sent, still compressed as "jpeg" or as one picture of an "h265" video. Its time is the
+    one the frame made from it has.
+    """
+
+    data: bytes
+    encoding: str
+    time: float
+
+
+@dataclass(frozen=True)
 class Received:
     """How much has come from a camera so far: how many frames, and how many bytes they were sent as, or None if
     the camera is plugged into this computer.
