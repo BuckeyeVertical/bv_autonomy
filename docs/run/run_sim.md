@@ -83,5 +83,8 @@ Without `--resume`, the mission starts over and moves the last run's outputs to
 
 Logs, frames and the stitched map are saved in `output/suas2026/`.
 
+Add `--record` to either mission to also record the whole flight, in `output/suas2026/bags/`, which you can
+[play back](recordings.md). Simulator runs aren't recorded without it.
+
 On a Mac, PX4 accepts one connection per simulator start. Restart `./px4.sh` before
 running the mission again.
