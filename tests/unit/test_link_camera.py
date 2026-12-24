@@ -14,7 +14,7 @@ from bv_link.meta import (
 
 from bv_autonomy.components.camera import link_camera
 from bv_autonomy.components.camera.link_camera import LinkCamera
-from bv_autonomy.types import Intrinsics, Waypoint
+from bv_autonomy.types import Intrinsics, Received, Waypoint
 
 LENS = Intrinsics(width=16, height=12, fx=20, fy=20, cx=8, cy=6, dist=np.zeros(5))
 FACING_EAST = (math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5))
@@ -31,6 +31,7 @@ class StandInReceiver:
 
     def __init__(self):
         self.started = self.stopped = False
+        self.bytes = 0
         self._frames = queue.Queue()
 
     def start(self):
@@ -59,6 +60,7 @@ def receivers(monkeypatch):
         return opened[-1]
 
     monkeypatch.setattr(link_camera, "_open", open_receiver)
+    monkeypatch.setattr(link_camera, "_bytes_received", lambda receiver: receiver.bytes)
     return opened
 
 
@@ -106,6 +108,15 @@ async def test_watching_the_next_frame_leaves_it_for_the_mission(camera, receive
     receivers[0].send(stamp(5))
     assert (await watching).sequence == 5
     assert (await camera.latest(timeout=0)).sequence == 5
+
+
+async def test_video_counts_as_received_even_when_no_frame_can_be_used(camera, receivers):
+    assert camera.received() == Received(0, 0)
+    receivers[0].bytes = 5000
+    receivers[0].send(None)
+    receivers[0].send(stamp(2))
+    assert await camera.latest(timeout=2) is not None
+    assert camera.received() == Received(1, 5000)
 
 
 @pytest.mark.parametrize("unusable", [None, stamp(1, status=NO_POSITION), stamp(1, status=NO_ATTITUDE)])

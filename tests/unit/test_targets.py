@@ -71,6 +71,17 @@ async def test_approved_target_is_delivered_then_scan_carries_on_from_where_it_s
     assert [p for p in slow_drone.reached if p in route] == route
 
 
+async def test_the_operator_sees_only_what_is_still_being_looked_for_until_the_scan_ends(
+        make_mission, slow_drone, gcs, site, on_first_row):
+    gcs.answer = True
+    await fly(make_mission(scan_only(site)))
+    windows = gcs.reported("confirm_window")
+    looked_for = [list(window["seen"]) for window in windows if window]
+    assert looked_for[0] == ["person", "tent"] and looked_for[-1] == ["tent"]
+    assert windows[windows.index(None) - 1]["seen"]["person"].count(True) == suas2026.CONFIRM_HITS
+    assert windows[-1] is None
+
+
 async def test_no_answer_counts_as_approved(make_mission, slow_drone, gcs, site, on_first_row):
     gcs.answer = None
     mission = make_mission(scan_only(site))

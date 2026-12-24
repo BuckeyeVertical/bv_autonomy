@@ -1,6 +1,8 @@
 """Data passed between components and missions."""
 
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 
@@ -58,15 +60,45 @@ class Detection:
     frame: Frame
 
 
+@dataclass(frozen=True)
+class Received:
+    """How much has come from a camera so far: how many frames, and how many bytes they were sent as, or None if
+    the camera is plugged into this computer.
+    """
+
+    frames: int
+    bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class VideoSettings:
+    """How the dashboard's video is sent: how wide, at what JPEG quality, and at most how many frames a second."""
+
+    width: int = 1920
+    quality: int = 80
+    max_fps: float | None = None
+
+
 @dataclass
 class ApprovalRequest:
-    """A target for the operator to approve. Its position is the average of `hits` sightings."""
+    """A target for the operator to approve. Its position and confidence are averaged over `hits` sightings, and its
+    crop is the picture of one of them, in which it was `off_center` from the middle of the frame.
+    """
 
     label: str
     position: Waypoint
     confidence: float
     crop: bytes
     hits: int = 1
+    off_center: float = 0.0
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
+
+
+class Answer(NamedTuple):
+    """What the operator said about one target: whether they approve it, or None if they take back rejecting it."""
+
+    request: ApprovalRequest
+    approved: bool | None
 
 
 @dataclass

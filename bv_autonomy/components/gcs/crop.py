@@ -1,53 +1,42 @@
-"""An annotated crop around one detection, for the operator to judge it by (bv_core's detection_crop.py)."""
+"""The picture of one target, for the operator to judge it by."""
 
 import cv2
+import numpy as np
 
 from bv_autonomy.types import Detection
 
-_BOX_BGR = (84, 220, 64)
-_TEXT_BGR = (12, 24, 12)
+_WIDTH_TO_HEIGHT = 3 / 2
+_BOX_BGR = (31, 209, 255)
+_BOX_GAP_PX = 5
 
 
-def annotated_crop(detection: Detection, margin: float = 2.5, min_px: int = 320, max_px: int = 1024,
-                   quality: int = 85) -> bytes:
-    """Returns a JPEG of the area around a detection with its box and label drawn on, sized so the operator
-    can see it clearly.
+def off_center(detection: Detection) -> float:
+    """Returns how far a detection is from the middle of its frame, from 0 there to 1 at the edge.
+
+    The closer it is, the better its picture: there's ground all around it, and it's seen from straight above.
     """
-    image = detection.frame.image
-    height, width = image.shape[:2]
-    left, top, right, bottom = _window(detection.box, width, height, margin, min_px)
-    crop = image[top:bottom, left:right].copy()
+    height, width = detection.frame.image.shape[:2]
     x1, y1, x2, y2 = detection.box
-    box = [x1 - left, y1 - top, x2 - left, y2 - top]
+    return max(abs((x1 + x2) / width - 1), abs((y1 + y2) / height - 1))
 
-    scale = min(1.0, max_px / max(crop.shape[:2]))
-    if scale < 1.0:
-        crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        box = [v * scale for v in box]
-    _annotate(crop, box, f"{detection.label} {detection.confidence:.2f}")
+
+def annotated_crop(detection: Detection, margin: float = 2.5, min_height: int = 240, max_height: int = 680,
+                   quality: int = 85) -> bytes:
+    """Returns a JPEG of a detection and the ground around it, sized so the operator can see it clearly.
+
+    Every picture has the same shape, with the detection in the middle and a box around it. Anything past the
+    edge of the frame is black.
+    """
+    x1, y1, x2, y2 = detection.box
+    around = max((y2 - y1) * margin, (x2 - x1) * margin / _WIDTH_TO_HEIGHT, min_height)
+    scale = min(1.0, max_height / around)
+    width, height = round(around * scale * _WIDTH_TO_HEIGHT), round(around * scale)
+
+    shift_x, shift_y = round(width / 2 - scale * (x1 + x2) / 2), round(height / 2 - scale * (y1 + y2) / 2)
+    crop = cv2.warpAffine(detection.frame.image, np.float32([[scale, 0, shift_x], [0, scale, shift_y]]),
+                          (width, height))
+    cv2.rectangle(crop, (round(x1 * scale + shift_x) - _BOX_GAP_PX, round(y1 * scale + shift_y) - _BOX_GAP_PX),
+                  (round(x2 * scale + shift_x) + _BOX_GAP_PX, round(y2 * scale + shift_y) + _BOX_GAP_PX), _BOX_BGR, 2)
 
     _, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, quality])
     return jpeg.tobytes()
-
-
-def _window(box, width: int, height: int, margin: float, min_px: int) -> tuple[int, int, int, int]:
-    """Returns the crop's edges around a box, kept inside the frame."""
-    x1, y1, x2, y2 = box
-    w = min(max((x2 - x1) * margin, min_px), width)
-    h = min(max((y2 - y1) * margin, min_px), height)
-    left = min(max((x1 + x2) / 2 - w / 2, 0.0), width - w)
-    top = min(max((y1 + y2) / 2 - h / 2, 0.0), height - h)
-    return round(left), round(top), round(left + w), round(top + h)
-
-
-def _annotate(image, box, label: str) -> None:
-    h, w = image.shape[:2]
-    x1, y1, x2, y2 = (round(max(0, min(v, limit - 1))) for v, limit in zip(box, (w, h, w, h)))
-    cv2.rectangle(image, (x1, y1), (x2, y2), _BOX_BGR, 2)
-
-    (text_w, text_h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-    bottom = y1 if y1 - text_h - 8 >= 0 else min(h, y2 + text_h + 8)
-    top = max(0, bottom - text_h - 8)
-    left = max(0, min(x1, w - text_w - 8))
-    cv2.rectangle(image, (left, top), (left + text_w + 8, bottom), _BOX_BGR, -1)
-    cv2.putText(image, label, (left + 4, bottom - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.6, _TEXT_BGR, 2, cv2.LINE_AA)

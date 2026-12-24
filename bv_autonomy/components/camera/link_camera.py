@@ -11,7 +11,7 @@ import time
 
 from bv_autonomy.components.camera.base import Camera
 from bv_autonomy.components.camera.newest import Newest
-from bv_autonomy.types import Frame, Intrinsics, Pose, Waypoint
+from bv_autonomy.types import Frame, Intrinsics, Pose, Received, Waypoint
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +70,9 @@ class LinkCamera(Camera):
     async def next(self, timeout: float | None = None) -> Frame | None:
         return await self._newest.next(timeout)
 
+    def received(self) -> Received:
+        return Received(self._newest.count, _bytes_received(self._receiver))
+
     def _receive_forever(self) -> None:
         for received in self._receiver.frames():
             self._loop.call_soon_threadsafe(self._on_frame, received)
@@ -92,12 +95,21 @@ class LinkCamera(Camera):
 
 
 def _open(source: str, decoder: str):
-    """Returns bv_link's receiver, which needs GStreamer and its Python bindings from the operating system."""
+    """Returns bv_link's receiver, which needs GStreamer and its Python bindings from the operating system.
+
+    The source goes through an element that counts its bytes, because there are too many packets to count in Python.
+    """
     from bv_link.ground.receiver import Receiver
     from gi.repository import Gst
 
     Gst.init(None)
-    return Receiver(source, decoder, _STAMP_WAIT_S, drop_frames=True)
+    return Receiver(f"{source} ! identity name=counter", decoder, _STAMP_WAIT_S, drop_frames=True)
+
+
+def _bytes_received(receiver) -> int:
+    """Returns how many bytes of video have reached a receiver."""
+    _, count = receiver.pipeline.get_by_name("counter").get_property("stats").get_uint64("num-bytes")
+    return count
 
 
 def _pose(meta) -> Pose | None:

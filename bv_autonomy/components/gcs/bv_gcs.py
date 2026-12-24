@@ -2,7 +2,7 @@
 
     /ws               sends the page the whole state several times a second, and hears what the operator does
     /camera.jpg       the camera's next frame, shrunk
-    /crop/<id>.jpg    the picture of the target being asked about
+    /crop/<id>.jpg    the picture of a target being asked about, or of one that was rejected
     /                 the page, once it's built in bv_gcs/web
 
 The page keeps nothing of its own. It's sent everything it shows each time, so it's right again as soon as it
@@ -14,7 +14,7 @@ import contextlib
 import logging
 import math
 import time
-import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -26,7 +26,7 @@ from bv_autonomy import paths
 from bv_autonomy.components.camera import Camera
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.components.gcs.base import Gcs
-from bv_autonomy.types import ApprovalRequest
+from bv_autonomy.types import Answer, ApprovalRequest, VideoSettings
 
 log = logging.getLogger(__name__)
 
@@ -37,26 +37,24 @@ _SHUTDOWN_TIMEOUT_S = 0.5
 
 @dataclass
 class _Question:
-    """A target the operator is being asked about."""
+    """The targets the operator is being asked about and the ones they can take back rejecting, until they answer
+    about one of them.
+    """
 
-    request: ApprovalRequest
+    requests: Sequence[ApprovalRequest]
+    rejected: Sequence[ApprovalRequest]
     timeout: float
     answer: asyncio.Future
-    id: str = field(default_factory=lambda: uuid.uuid4().hex)
     asked: float = field(default_factory=time.monotonic)
 
-    def describe(self) -> dict:
-        """Returns what the page shows about the target, except its picture, which the page fetches by id."""
-        left = max(0, math.ceil(self.asked + self.timeout - time.monotonic())) if self.timeout else None
-        return {
-            "id": self.id,
-            "label": self.request.label,
-            "position": asdict(self.request.position),
-            "confidence": self.request.confidence,
-            "hits": self.request.hits,
-            "timeout": self.timeout,
-            "seconds_left": left,
-        }
+    def unanswered(self, requests: Sequence[ApprovalRequest]) -> list[ApprovalRequest]:
+        """Returns the targets in one of the lists that there's no answer about yet."""
+        answered = self.answer.result().request if self.answer.done() else None
+        return [request for request in requests if request is not answered]
+
+    def seconds_left(self) -> int | None:
+        """Returns how long the operator still has to answer, or None if they can take as long as they like."""
+        return max(0, math.ceil(self.asked + self.timeout - time.monotonic())) if self.timeout else None
 
 
 class BvGcs(Gcs):
@@ -73,24 +71,18 @@ class BvGcs(Gcs):
         self,
         drone: Drone,
         camera: Camera,
-        max_video_fps: float | None = None,
+        video: VideoSettings = VideoSettings(),
         host: str = "0.0.0.0",
         port: int = 8765,
         web_dist: str | Path = paths.GCS_WEB_DIST,
-        video_width: int = 960,
-        video_quality: int = 50,
     ):
-        """Sets up the server for a drone and its camera, with the most pictures a second to send, or None for no
-        limit, and the width and JPEG quality to send them at.
-        """
+        """Sets up the server for a drone and its camera, whose video it sends as the settings say."""
         self._drone = drone
         self._camera = camera
         self._host = host
         self._port = port
         self._dist = Path(web_dist)
-        self._video_width = video_width
-        self._video_quality = video_quality
-        self._video_period = 1 / max_video_fps if max_video_fps else 0
+        self._video = video
         self._video_due = 0.0
 
         self._runner: web.AppRunner | None = None
@@ -112,9 +104,10 @@ class BvGcs(Gcs):
     def report(self, name: str, value) -> None:
         self._reports[name] = value
 
-    async def ask(self, request: ApprovalRequest, timeout: float) -> bool | None:
+    async def ask(self, requests: Sequence[ApprovalRequest], timeout: float,
+                  rejected: Sequence[ApprovalRequest] = ()) -> Answer | None:
         answer = asyncio.get_running_loop().create_future()
-        self._question = _Question(request, timeout, answer)
+        self._question = _Question(requests, rejected, timeout, answer)
         try:
             await asyncio.wait({answer}, timeout=timeout or None)
             return answer.result() if answer.done() else None
@@ -125,15 +118,37 @@ class BvGcs(Gcs):
         return self._signals.setdefault(name, asyncio.Event())
 
     def _state(self) -> dict:
-        """Returns everything the page shows: what the mission reported, the drone, the question, and which
+        """Returns everything the page shows: what the mission reported, the drone and when it was last heard from,
+        how much has come from the camera, the targets waiting for an answer and the rejected ones, and which
         buttons are pressed.
         """
+        pose = self._drone.pose()
         return {
             **self._reports,
-            "drone": asdict(self._drone.position()),
-            "question": self._question.describe() if self._question is not None else None,
+            "now": time.monotonic(),
+            "drone": {
+                **asdict(pose.position),
+                "heading": self._drone.heading(),
+                "speed": self._drone.speed(),
+                "battery": self._drone.battery(),
+                "pilot_in_control": self._drone.pilot_in_control(),
+                "last_heard": pose.time,
+            },
+            "home": asdict(self._drone.home()),
+            "camera": asdict(self._camera.received()),
+            "targets": [_describe(request) for request in self._waiting()],
+            "rejected": [_describe(request) for request in self._rejected()],
+            "seconds_to_answer": self._question.seconds_left() if self._question is not None else None,
             "pressed": [name for name, signal in self._signals.items() if signal.is_set()],
         }
+
+    def _waiting(self) -> list[ApprovalRequest]:
+        """Returns the targets the operator can answer about."""
+        return self._question.unanswered(self._question.requests) if self._question is not None else []
+
+    def _rejected(self) -> list[ApprovalRequest]:
+        """Returns the targets the operator can take back rejecting."""
+        return self._question.unanswered(self._question.rejected) if self._question is not None else []
 
     def _on_message(self, message: dict) -> None:
         """Sets the signal of the button the operator pressed, or passes on their answer."""
@@ -141,16 +156,17 @@ class BvGcs(Gcs):
             log.debug("operator pressed %s", message["button"])
             self.signal(message["button"]).set()
         else:
-            self._on_answer(message["question"], message["approved"])
+            self._on_answer(message["target"], message["approved"])
 
-    def _on_answer(self, question_id: str, approved: bool) -> None:
-        """Answers the question being asked, unless the operator was answering an older one."""
-        if self._question is None or self._question.id != question_id:
-            log.debug("ignoring an answer to a question that's no longer being asked")
+    def _on_answer(self, target_id: str, approved: bool | None) -> None:
+        """Passes on an answer about a target, unless the mission has stopped asking about it."""
+        requests = self._rejected() if approved is None else self._waiting()
+        request = next((request for request in requests if request.id == target_id), None)
+        if request is None or self._question.answer.done():
+            log.debug("ignoring an answer about a target that's no longer waiting for one")
             return
-        log.debug("operator %s the %s", "approved" if approved else "rejected", self._question.request.label)
-        self._question.answer.set_result(approved)
-        self._question = None
+        log.debug("operator answered about the %s, approved: %s", request.label, approved)
+        self._question.answer.set_result(Answer(request, approved))
 
     def _build_app(self) -> web.Application:
         app = web.Application()
@@ -181,23 +197,38 @@ class BvGcs(Gcs):
     async def _camera_handler(self, _request: web.Request) -> web.Response:
         """Sends the camera's next frame, holding on first if the page is asking faster than the limit."""
         await asyncio.sleep(self._video_due - time.monotonic())
-        self._video_due = time.monotonic() + self._video_period
+        self._video_due = time.monotonic() + (1 / self._video.max_fps if self._video.max_fps else 0)
         frame = await self._camera.next(timeout=_FRAME_TIMEOUT_S)
         if frame is None:
             raise web.HTTPServiceUnavailable(text="no picture from the camera")
-        jpeg = await asyncio.to_thread(_shrink, frame.image, self._video_width, self._video_quality)
+        jpeg = await asyncio.to_thread(_shrink, frame.image, self._video.width, self._video.quality)
         return web.Response(body=jpeg, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     async def _crop_handler(self, request: web.Request) -> web.Response:
-        if self._question is None or self._question.id != request.match_info["id"]:
-            raise web.HTTPNotFound(text="that question is no longer being asked")
-        return web.Response(body=self._question.request.crop, content_type="image/jpeg")
+        for shown in self._waiting() + self._rejected():
+            if shown.id == request.match_info["id"]:
+                return web.Response(body=shown.crop, content_type="image/jpeg")
+        raise web.HTTPNotFound(text="the mission is no longer asking about that target")
 
     async def _index_handler(self, _request: web.Request) -> web.FileResponse:
         return web.FileResponse(self._dist / "index.html", headers={"Cache-Control": "no-cache"})
 
     async def _no_frontend_handler(self, _request: web.Request) -> web.Response:
         return web.Response(text=f"bv_gcs frontend not found at {self._dist}; build it with npm run build in bv_gcs/web.\n")
+
+
+def _describe(request: ApprovalRequest) -> dict:
+    """Returns what the page shows about a target. The address of its picture changes whenever the picture does, so
+    the page knows to get the new one.
+    """
+    return {
+        "id": request.id,
+        "label": request.label,
+        "position": asdict(request.position),
+        "confidence": request.confidence,
+        "hits": request.hits,
+        "picture": f"/crop/{request.id}.jpg?{hash(request.crop)}",
+    }
 
 
 def _shrink(image: np.ndarray, width: int, quality: int) -> bytes:

@@ -6,6 +6,7 @@ import pytest
 
 from bv_autonomy.components.camera import gstreamer_camera
 from bv_autonomy.components.camera.gstreamer_camera import GstreamerCamera
+from bv_autonomy.types import Received
 
 
 class StandInCapture:
@@ -49,6 +50,7 @@ async def test_a_frame_has_the_pose_it_arrived_at_and_can_be_watched_without_tak
         assert watched.intrinsics is frame.intrinsics
         assert await camera.latest(timeout=0) is watched
         assert await camera.latest(timeout=0.01) is None
+        assert camera.received() == Received(1)
     finally:
         capture.send(None)
         await camera.stop()

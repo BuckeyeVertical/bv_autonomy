@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 
 from bv_autonomy.components.camera import bevy_camera as bevy
+from bv_autonomy.types import Received
 
 
 def packet(sequence=1, **changes):
@@ -63,6 +64,7 @@ async def test_only_the_newest_frame_is_returned_with_the_pose_it_arrived_at(str
     assert (result.intrinsics.fx, result.intrinsics.fy, result.intrinsics.cx, result.intrinsics.cy) == (120, 130, 7, 5)
     assert np.all(result.intrinsics.dist == 0)
     assert await camera.latest(timeout=0.001) is None
+    assert camera.received() == Received(2, len(first_jpeg) + len(second_jpeg))
     await camera.stop()
     writer.close.assert_called_once()
 

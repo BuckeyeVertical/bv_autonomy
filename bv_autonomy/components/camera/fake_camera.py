@@ -11,7 +11,7 @@ from bv_autonomy.components.camera.bevy_camera import BEVY_INTRINSICS
 from bv_autonomy.components.camera.newest import Newest
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.components.platform.fake_world import Target, project
-from bv_autonomy.types import Frame, Intrinsics
+from bv_autonomy.types import Frame, Intrinsics, Received
 
 
 class FakeCamera(Camera):
@@ -45,6 +45,9 @@ class FakeCamera(Camera):
 
     async def next(self, timeout: float | None = None) -> Frame | None:
         return await self._newest.next(timeout)
+
+    def received(self) -> Received:
+        return Received(self._newest.count)
 
     async def _produce(self) -> None:
         while True:

@@ -1,7 +1,9 @@
 import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from dataclasses import asdict
 
-from bv_autonomy.types import ApprovalRequest, WaypointSequence
+from bv_autonomy.types import Answer, ApprovalRequest, WaypointSequence
 
 
 class Gcs(ABC):
@@ -21,21 +23,23 @@ class Gcs(ABC):
     def report(self, name: str, value) -> None:
         """Shows the operator the latest value of something, replacing the one before. It has to be valid JSON."""
 
-    def report_progress(self, phase: str, route: WaypointSequence, reached: int) -> None:
-        """Reports how far along a route the drone is."""
+    def report_progress(self, phase: str, route: WaypointSequence, reached: int, speed: float) -> None:
+        """Reports how many points of a route the drone has reached, and how fast it's meant to fly it."""
         self.report("path_progress", {
             "phase": phase,
+            "route": [asdict(point) for point in route],
             "completed": reached,
-            "target": reached + 1 if reached < len(route) else None,
-            "total": len(route),
-            "segment_start": [route[reached - 1].lat, route[reached - 1].lon] if 0 < reached <= len(route) else None,
-            "segment_end": [route[reached].lat, route[reached].lon] if reached < len(route) else None,
+            "speed": speed,
         })
 
     @abstractmethod
-    async def ask(self, request: ApprovalRequest, timeout: float) -> bool | None:
-        """Asks the operator to approve a target and returns their answer, or None if they don't answer in
-        time. A timeout of 0 waits for as long as they take.
+    async def ask(self, requests: Sequence[ApprovalRequest], timeout: float,
+                  rejected: Sequence[ApprovalRequest] = ()) -> Answer | None:
+        """Shows the operator a list of targets and returns the first answer they give about one, or None if
+        they don't give one in time. A timeout of 0 waits for as long as they take.
+
+        They can also look through the ones they rejected before, and take one of those back. They see both lists
+        as they are at each moment, so a mission can add targets while it waits.
         """
 
     @abstractmethod

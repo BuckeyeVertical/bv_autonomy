@@ -1,7 +1,9 @@
 import asyncio
 import runpy
+from dataclasses import asdict
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -23,7 +25,9 @@ from bv_autonomy.missions.suas2027.suas2027 import (
     DELIVER_ALT, DELIVER_TOLERANCE, LAP_COUNT, LAP_SPEED, LAP_TOLERANCE, PAYLOAD_SLOT, SCAN_SPEED, SCAN_TOLERANCE,
     TRANSIT_SPEED,
 )
-from bv_autonomy.types import Detection, Frame, Intrinsics, Pose, Waypoint, WaypointSequence
+from bv_autonomy.types import (
+    Answer, Detection, Frame, Intrinsics, Pose, VideoSettings, Waypoint, WaypointSequence,
+)
 
 MAX_WAYPOINT_MISS_M = 30.48
 
@@ -226,20 +230,35 @@ async def test_a_pilot_landing_manually_ends_the_return_without_a_hold(make_miss
 
 
 class Operator:
-    """Stands in for the GCS's ask, holding each question until the test answers it."""
+    """Stands in for the GCS's ask. A test sees each target the mission asks about, and answers when it likes."""
 
     def __init__(self, gcs, monkeypatch):
-        self.asked = asyncio.Queue()
-        monkeypatch.setattr(gcs, "ask", self.ask)
+        self._targets = []
+        self._seen = []
+        self._answer = None
+        self.rejected = []
+        monkeypatch.setattr(gcs, "ask", self._ask)
 
-    async def ask(self, request, timeout):
+    async def _ask(self, requests, timeout, rejected):
         assert timeout == 0
-        answer = asyncio.get_running_loop().create_future()
-        self.asked.put_nowait((request, answer))
-        return await answer
+        self._targets, self.rejected = requests, rejected
+        self._answer = asyncio.get_running_loop().create_future()
+        return await self._answer
 
-    async def next_question(self):
-        return await asyncio.wait_for(self.asked.get(), 5)
+    def _unseen(self):
+        return [target for target in self._targets if not any(target is seen for seen in self._seen)]
+
+    async def next_target(self):
+        """Waits for a target it hasn't returned yet."""
+        await until(self._unseen)
+        self._seen.append(self._unseen()[0])
+        return self._seen[-1]
+
+    async def answer(self, target, approved):
+        """Answers about a target once the mission is asking, and waits for the mission to hear it."""
+        await until(lambda: self._answer is not None and not self._answer.done())
+        self._answer.set_result(Answer(target, approved))
+        await asyncio.sleep(0.01)
 
 
 @pytest.fixture
@@ -278,12 +297,12 @@ async def until(condition):
     await asyncio.wait_for(poll(), 5)
 
 
-async def test_the_scan_never_stops_for_an_unanswered_target_then_waits_at_the_end(make_mission, drone, targets,
+async def test_the_scan_never_stops_for_an_unanswered_target_then_holds_at_the_end(make_mission, drone, targets,
                                                                                    operator, scan):
     route = list(scan.scan_route)
     targets.append(Target("person", along(route, 0, 0.5)))
     task = await start(make_mission(scan))
-    request, answer = await operator.next_question()
+    request = await operator.next_target()
     assert distance_m(request.position, targets[0].position) < 2
     assert request.crop.startswith(b"\xff\xd8")
     await until(lambda: drone.holds == 1)
@@ -291,34 +310,64 @@ async def test_the_scan_never_stops_for_an_unanswered_target_then_waits_at_the_e
     assert drone.flights == [(SCAN_SPEED, SCAN_TOLERANCE)]
     assert drone.gotos == [(route[0], TRANSIT_SPEED, SCAN_TOLERANCE)]
     assert not task.done()
-    assert len(MissionState.load().unanswered) == 1
-
-    answer.set_result(False)
+    assert MissionState.load().unanswered == [request]
+    await operator.answer(request, True)
     await asyncio.wait_for(task, 5)
-    assert operator.asked.empty()
+    assert MissionState.load().delivered == Sighting("person", request.position)
+
+
+@pytest.mark.parametrize("rejected_during", ["the scan", "the hold after it"])
+async def test_rejecting_every_target_leaves_the_drone_holding_until_the_operator_takes_one_back(
+        make_mission, drone, gcs, targets, operator, scan, rejected_during):
+    targets.append(Target("person", along(scan.scan_route, 0, 0.3)))
+    task = await start(make_mission(scan))
+    request = await operator.next_target()
+    if rejected_during == "the hold after it":
+        await until(lambda: drone.holds == 1)
+    await operator.answer(request, False)
+    await until(lambda: drone.holds == 1)
+    await asyncio.sleep(0.2)
+    assert not task.done()
     saved = MissionState.load()
-    assert saved.unanswered == [] and saved.delivered is None
-    assert [r.position for r in saved.rejected] == [request.position]
+    assert saved.unanswered == [] and saved.rejected == operator.rejected == [request]
+
+    await operator.answer(request, None)
+    saved = MissionState.load()
+    assert saved.unanswered == [request] and saved.rejected == []
+    await operator.answer(request, True)
+    await asyncio.wait_for(task, 5)
+    assert MissionState.load().delivered == Sighting("person", request.position)
+    assert gcs.reported("mission_state") == ["takeoff", "scan", "wait", "deliver", "return", "landed"]
+
+
+async def test_the_operator_can_send_the_drone_home_after_rejecting_every_target(make_mission, drone, gcs, targets,
+                                                                                 operator, scan):
+    targets.append(Target("person", along(scan.scan_route, 0, 0.5)))
+    task = await start(make_mission(scan))
+    request = await operator.next_target()
+    await operator.answer(request, False)
+    await until(lambda: drone.holds == 1)
+    gcs.signal("return_home").set()
+    await asyncio.wait_for(task, 5)
+    saved = MissionState.load()
+    assert saved.rejected == [request] and saved.delivered is None
     assert not drone.in_air()
 
 
-async def test_targets_confirmed_before_an_answer_queue_up_and_are_asked_in_order(make_mission, drone, targets,
-                                                                                  operator, scan):
+async def test_targets_queue_up_and_can_be_answered_in_any_order(make_mission, targets, operator, scan):
     route = list(scan.scan_route)
     targets += [Target("person", along(route, 0, 0.3)), Target("person", along(route, 1, 0.3))]
     mission = make_mission(scan)
     task = await start(mission)
-    first, decline = await operator.next_question()
-    await until(lambda: len(mission.state.unanswered) == 2)
-    assert operator.asked.empty()
-    decline.set_result(False)
-    second, deploy = await operator.next_question()
+    first, second = await operator.next_target(), await operator.next_target()
     assert distance_m(first.position, targets[0].position) < 2
     assert distance_m(second.position, targets[1].position) < 2
-    deploy.set_result(True)
+    await operator.answer(second, False)
+    await operator.answer(first, True)
     await asyncio.wait_for(task, 5)
     saved = MissionState.load()
-    assert saved.delivered == Sighting("person", second.position)
+    assert saved.rejected == [second]
+    assert saved.delivered == Sighting("person", first.position)
     assert [action[1:] for action in mission.payload.log] == [("release", PAYLOAD_SLOT)]
 
 
@@ -328,9 +377,9 @@ async def test_deploying_leaves_the_scan_to_deliver_then_finishes_it_without_ask
     targets += [Target("person", along(route, 0, 0.3)), Target("person", along(route, 1, 0.3))]
     mission = make_mission(scan)
     task = await start(mission)
-    request, deploy = await operator.next_question()
+    request = await operator.next_target()
     left_from = drone.position()
-    deploy.set_result(True)
+    await operator.answer(request, True)
     await asyncio.wait_for(task, 5)
 
     to_start, drop, back = drone.gotos
@@ -338,7 +387,6 @@ async def test_deploying_leaves_the_scan_to_deliver_then_finishes_it_without_ask
     assert drop[1:] == (TRANSIT_SPEED, DELIVER_TOLERANCE)
     assert distance_m(back[0], left_from) < 20
     assert drone.reached == [route[0], back[0], *route[1:]]
-    assert operator.asked.empty()
     saved = MissionState.load()
     assert saved.target is None and saved.unanswered == [] and saved.scan_route == []
     assert saved.delivered == Sighting("person", request.position)
@@ -347,13 +395,14 @@ async def test_deploying_leaves_the_scan_to_deliver_then_finishes_it_without_ask
 async def test_other_labels_are_ignored(make_mission, targets, operator, scan):
     targets.append(Target("tent", along(scan.scan_route, 0, 0.5)))
     await asyncio.wait_for(await start(make_mission(scan)), 5)
-    assert operator.asked.empty()
+    saved = MissionState.load()
+    assert saved.unanswered == [] and saved.rejected == []
 
 
 async def test_a_resumed_scan_asks_the_unanswered_questions_again(make_mission, drone, targets, operator, scan):
     targets.append(Target("person", along(scan.scan_route, 0, 0.3)))
     task = await start(make_mission(scan))
-    request, _ = await operator.next_question()
+    request = await operator.next_target()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -362,10 +411,10 @@ async def test_a_resumed_scan_asks_the_unanswered_questions_again(make_mission, 
     assert distance_m(saved.scan_route[0], drone.position()) < 20
 
     task = await start(make_mission(saved))
-    again, deploy = await operator.next_question()
-    assert again.crop == request.crop and again.hits >= request.hits
+    again = await operator.next_target()
+    assert again.id == request.id and again.crop == request.crop and again.hits >= request.hits
     assert distance_m(again.position, request.position) < 1
-    deploy.set_result(True)
+    await operator.answer(again, True)
     await asyncio.wait_for(task, 5)
     assert MissionState.load().delivered == Sighting("person", again.position)
 
@@ -425,12 +474,11 @@ async def test_the_hiker_is_found_at_scan_speed_by_a_slow_detector_that_misses_a
     mission = make_mission(scan)
     mission.detector = FakeDetector(targets, miss_rate=0.2, false_rate=0.5, detect_s=0.0276, seed=1)
     task = await start(mission)
-    while True:
-        request, answer = await operator.next_question()
+    found = False
+    while not found:
+        request = await operator.next_target()
         found = distance_m(request.position, hiker) < 11
-        answer.set_result(found)
-        if found:
-            break
+        await operator.answer(request, found)
     await asyncio.wait_for(task, 10)
     assert distance_m(MissionState.load().delivered.position, hiker) < 11
 
@@ -441,11 +489,10 @@ async def test_two_targets_confirmed_in_the_same_frame_are_both_asked_about(make
     mission = make_mission(scan)
     task = await start(mission)
     await until(lambda: len(mission.state.unanswered) == 2)
-    for _ in range(2):
-        _, answer = await operator.next_question()
-        answer.set_result(False)
+    first, second = await operator.next_target(), await operator.next_target()
+    await operator.answer(first, False)
+    await operator.answer(second, True)
     await asyncio.wait_for(task, 5)
-    assert operator.asked.empty()
 
 
 class SightingScript:
@@ -458,15 +505,19 @@ class SightingScript:
         mission.detector = mission.localizer = self
 
     async def detect(self, frame):
-        return [Detection("person", 0.9, (10, 10, 20, 20), frame) for _ in self._places]
+        return [Detection("person", self._confidence, self._box, frame) for _ in self._places]
 
     def locate(self, detection):
         return self._places.pop(0)
 
-    async def see(self, *meters_north):
-        self._places = [north(m) for m in meters_north]
+    async def see(self, *meters_north, confidence=0.9, middle=(15, 15), brightness=0):
+        """Shows the mission a frame with a person at each place, seen with the middle of their box here."""
+        self._places, self._confidence = [north(m) for m in meters_north], confidence
+        x, y = middle
+        self._box = (x - 5, y - 5, x + 5, y + 5)
+        image = np.full((100, 100, 3), brightness, np.uint8)
         pose = Pose(Waypoint(36.0, -96.0, 48.0), 0.0, 0.0, 0.0, 0.0)
-        await self._mission.look_for_hiker(Frame(np.zeros((100, 100, 3), np.uint8), 0.0, pose, self._intrinsics, 1))
+        await self._mission.look_for_hiker(Frame(image, 0.0, pose, self._intrinsics, 1))
 
 
 def north(meters):
@@ -495,14 +546,54 @@ async def test_a_waiting_target_is_the_average_of_every_sighting_of_it(mission, 
     assert MissionState.load().unanswered == [request]
 
 
+def brightness_of(crop):
+    """Returns how bright the target is in its picture."""
+    picture = cv2.imdecode(np.frombuffer(crop, np.uint8), cv2.IMREAD_GRAYSCALE)
+    return picture[picture.shape[0] // 2, picture.shape[1] // 2]
+
+
+async def test_a_waiting_target_is_pictured_by_the_sighting_closest_to_the_middle_of_its_frame(mission, sightings):
+    for middle, brightness in (((50, 10), 20), ((50, 30), 40), ((20, 30), 60)):
+        await sightings.see(0, middle=middle, brightness=brightness)
+    [request] = mission.state.unanswered
+    assert brightness_of(request.crop) == pytest.approx(40, abs=3)
+    await sightings.see(0, middle=(50, 55), brightness=80)
+    assert brightness_of(request.crop) == pytest.approx(80, abs=3)
+    await sightings.see(0, middle=(50, 90), brightness=100, confidence=1.0)
+    assert brightness_of(request.crop) == pytest.approx(80, abs=3)
+    assert MissionState.load().unanswered == [request]
+
+
+async def test_a_waiting_targets_confidence_is_the_average_of_every_sighting_of_it(mission, sightings):
+    for confidence in (0.5, 0.7, 0.6):
+        await sightings.see(0, confidence=confidence)
+    [request] = mission.state.unanswered
+    assert request.confidence == pytest.approx(0.6)
+    await sightings.see(0, confidence=1.0)
+    assert request.confidence == pytest.approx(0.7)
+
+
+async def test_the_operator_sees_each_new_target_getting_confirmed(gcs, sightings):
+    for places in ([0], [], [0], [0], [0]):
+        await sightings.see(*places)
+    assert [window["seen"]["person"] for window in gcs.reported("confirm_window")] == [
+        [False, False, False, False, True],
+        [False, False, False, True, False],
+        [False, False, True, False, True],
+        [False, True, False, True, True],
+        [False, False, False, False, False],
+    ]
+    assert [window["checked"] for window in gcs.reported("confirm_window")] == [1, 2, 3, 4, 5]
+
+
 async def test_deploying_goes_to_the_position_averaged_since_the_question_was_asked(mission, sightings, operator):
     for _ in range(3):
         await sightings.see(0)
     asking = asyncio.create_task(mission.ask_operator())
-    _, deploy = await operator.next_question()
+    request = await operator.next_target()
     for _ in range(3):
         await sightings.see(8)
-    deploy.set_result(True)
+    await operator.answer(request, True)
     await asyncio.wait_for(asking, 5)
     assert distance_m(mission.state.target.position, north(4)) < 0.01
 
@@ -516,15 +607,18 @@ async def test_a_sighting_only_moves_the_waiting_target_closest_to_it(mission, s
     assert far.hits == 4 and distance_m(far.position, north(14.5)) < 0.01
 
 
-async def test_sightings_of_a_declined_target_leave_it_and_its_neighbor_alone(mission, sightings):
-    mission.state.rejected.append(Sighting("person", north(0)))
+async def test_sightings_of_a_rejected_target_go_to_it_instead_of_its_neighbor_or_a_new_question(mission, sightings):
     for _ in range(3):
-        await sightings.see(16)
+        await sightings.see(0, 16)
+    near, far = sorted(mission.state.unanswered, key=lambda request: request.position.lat)
+    mission.state.unanswered.remove(near)
+    mission.state.rejected.append(near)
     for _ in range(3):
         await sightings.see(6)
-    [request] = mission.state.unanswered
-    assert request.hits == 3 and distance_m(request.position, north(16)) < 0.01
-    assert mission.state.rejected == [Sighting("person", north(0))]
+    assert mission.state.unanswered == [far] and mission.state.rejected == [near]
+    assert far.hits == 3 and distance_m(far.position, north(16)) < 0.01
+    assert near.hits == 6 and distance_m(near.position, north(3)) < 0.01
+    assert MissionState.load().rejected == [near]
 
 
 @pytest.mark.parametrize("use_gcs,expected", [(True, BvGcs), (False, NullGcs)])
@@ -532,10 +626,46 @@ def test_the_dashboard_only_runs_with_the_gcs_on(drone, scan, use_gcs, expected)
     assert type(Suas2027(scan, FakePlatform(drone), FakeDetector([]), use_gcs).gcs) is expected
 
 
-def test_the_dashboards_video_keeps_to_the_platforms_limit(drone, scan):
+def test_the_dashboards_video_follows_the_platforms_settings(drone, scan):
     platform = FakePlatform(drone)
-    platform.max_video_fps = 4
-    assert Suas2027(scan, platform, FakeDetector([])).gcs._video_period == 1 / 4
+    platform.video = VideoSettings(max_fps=4)
+    assert Suas2027(scan, platform, FakeDetector([])).gcs._video is platform.video
+
+
+async def test_the_operator_is_shown_the_whole_flight(make_mission, gcs, targets, operator, scan):
+    lap, route = list(scan.lap), list(scan.scan_route)
+    targets.append(Target("person", along(route, 0, 0.3)))
+    scan.laps_left = LAP_COUNT
+    task = await start(make_mission(scan))
+    request = await operator.next_target()
+    await operator.answer(request, True)
+    await asyncio.wait_for(task, 10)
+    assert gcs.reported("mission_state") == ["takeoff", "lap", "scan", "deliver", "scan", "return", "landed"]
+    assert len(gcs.reported("took_off")) == 1
+    laps = gcs.reported("laps")
+    assert laps[0] == {"done": 0, "total": LAP_COUNT} and laps[-1] == {"done": LAP_COUNT, "total": LAP_COUNT}
+    assert gcs.reported("drop_point") == [asdict(request.position)]
+    assert gcs.reported("delivered") == [True]
+    assert [Path(path).exists() for path in gcs.reported("map")] == [True]
+    looking = [i for i, (name, value) in enumerate(gcs.reports) if name == "confirm_window" and value]
+    assert looking[-1] < gcs.reports.index(("mission_state", "deliver"))
+    assert gcs.reported("confirm_window")[-1] is None
+    flown = {phase: [p for p in gcs.progress if p["phase"] == phase] for phase in ("lap", "scan")}
+    assert flown["lap"][0]["route"] == [asdict(point) for point in lap * LAP_COUNT + [lap[0]]]
+    assert flown["scan"][0]["route"] == [asdict(point) for point in route]
+    assert (flown["lap"][0]["speed"], flown["scan"][0]["speed"]) == (LAP_SPEED, SCAN_SPEED)
+
+
+async def test_the_operator_is_told_when_the_drone_holds_for_their_answers(make_mission, gcs, targets, operator, scan):
+    targets.append(Target("person", along(scan.scan_route, 0, 0.5)))
+    task = await start(make_mission(scan))
+    request = await operator.next_target()
+    await until(lambda: gcs.reported("mission_state")[-1] == "wait")
+    await operator.answer(request, False)
+    gcs.signal("return_home").set()
+    await asyncio.wait_for(task, 5)
+    assert gcs.reported("mission_state") == ["takeoff", "scan", "wait", "return", "landed"]
+    assert gcs.reported("delivered") == gcs.reported("drop_point") == []
 
 
 async def test_with_the_gcs_off_the_whole_scan_is_flown_before_delivering(make_mission, drone, gcs, targets, scan):

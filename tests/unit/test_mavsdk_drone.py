@@ -310,6 +310,11 @@ def test_pose_converts_degrees_and_keeps_position_timestamp(mavdrone):
     assert mavdrone.heading() == 270
 
 
+def test_speed_is_over_the_ground_however_fast_it_climbs(mavdrone):
+    mavdrone._velocity = SimpleNamespace(north_m_s=-3, east_m_s=4, down_m_s=-12)
+    assert mavdrone.speed() == 5
+
+
 async def test_hold_waits_for_braking_after_mode_switch(mavdrone, clock):
     async def enter_hold():
         mavdrone._flight_mode = FlightMode.HOLD

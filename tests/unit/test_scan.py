@@ -77,8 +77,8 @@ async def test_watch_maps_and_confirms_targets(make_mission, drone, gcs, targets
     assert mission.stitcher.thumbnails
     assert confirmed.label == "person"
     assert math.dist((confirmed.position.lat, confirmed.position.lon), (target.lat, target.lon)) * 111_000 < 1.0
-    window = [value for name, value in gcs.reports if name == "confirm_window"][-1]
-    assert [c["hits"].count(True) for c in window["classes"]] == [2, 0]
+    seen = gcs.reported("confirm_window")[-1]["seen"]
+    assert {label: sum(frames) for label, frames in seen.items()} == {"person": 2, "tent": 0}
 
 
 async def test_scan_watches_only_while_flying_rows(make_mission, drone, site, monkeypatch):

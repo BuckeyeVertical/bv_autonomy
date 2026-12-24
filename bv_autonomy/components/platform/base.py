@@ -5,13 +5,13 @@ from collections.abc import Awaitable, Callable
 from bv_autonomy.components.camera import Camera
 from bv_autonomy.components.drone import Drone
 from bv_autonomy.components.payload import Payload
-from bv_autonomy.types import Intrinsics
+from bv_autonomy.types import Intrinsics, VideoSettings
 
 log = logging.getLogger(__name__)
 
 ONBOARD_ADDRESS = "serial:///dev/ttyTHS1:921600"
 GROUND_ADDRESS = "udpin://0.0.0.0:14550"
-ONBOARD_VIDEO_FPS = 10
+ONBOARD_VIDEO = VideoSettings(width=960, quality=50, max_fps=10)
 
 
 async def stop_all(*stops: Callable[[], Awaitable[None]]) -> None:
@@ -30,15 +30,15 @@ async def stop_all(*stops: Callable[[], Awaitable[None]]) -> None:
 class Platform(ABC):
     """What a mission flies with: the parts that differ between the simulator and the aircraft.
 
-    Implementations set these in their constructor. max_video_fps limits the dashboard's video, which shares the
-    radio when the computer is on board. None is no limit.
+    Implementations set these in their constructor. The dashboard's video is sharp by default, and has to be kept
+    small when the computer is on board, where it shares the radio.
     """
 
     drone: Drone
     camera: Camera
     payload: Payload
     intrinsics: Intrinsics
-    max_video_fps: float | None = None
+    video: VideoSettings = VideoSettings()
 
     async def start(self) -> None:
         """Connects the drone, then puts the payload at rest and starts the camera, which both need it."""

@@ -1,9 +1,10 @@
 """GCS for missions flown without an operator: nobody answers and no button is ever pressed."""
 
 import asyncio
+from collections.abc import Sequence
 
 from bv_autonomy.components.gcs.base import Gcs
-from bv_autonomy.types import ApprovalRequest
+from bv_autonomy.types import Answer, ApprovalRequest
 
 
 class NullGcs(Gcs):
@@ -19,7 +20,8 @@ class NullGcs(Gcs):
     def report(self, name: str, value) -> None:
         pass
 
-    async def ask(self, request: ApprovalRequest, timeout: float) -> bool | None:
+    async def ask(self, requests: Sequence[ApprovalRequest], timeout: float,
+                  rejected: Sequence[ApprovalRequest] = ()) -> Answer | None:
         return None
 
     def signal(self, name: str) -> asyncio.Event:

@@ -11,7 +11,7 @@ import numpy as np
 from bv_autonomy.components.camera.base import Camera
 from bv_autonomy.components.camera.newest import Newest
 from bv_autonomy.components.drone import Drone
-from bv_autonomy.types import Frame, Intrinsics
+from bv_autonomy.types import Frame, Intrinsics, Received
 
 BEVY_INTRINSICS = Intrinsics(
     width=1920,
@@ -46,6 +46,7 @@ class BevyCamera(Camera):
         self._port = port
         self._task: asyncio.Task | None = None
         self._newest = Newest()
+        self._bytes = 0
 
     async def start(self) -> None:
         if self._task is None:
@@ -66,6 +67,9 @@ class BevyCamera(Camera):
     async def next(self, timeout: float | None = None) -> Frame | None:
         return await _decode(await self._newest.next(timeout))
 
+    def received(self) -> Received:
+        return Received(self._newest.count, self._bytes)
+
     async def _receive_forever(self) -> None:
         while True:
             with contextlib.suppress(OSError, asyncio.IncompleteReadError):
@@ -79,6 +83,7 @@ class BevyCamera(Camera):
             while True:
                 header = json.loads(await reader.readuntil())
                 jpeg = await reader.readexactly(header["data_length"])
+                self._bytes += len(jpeg)
                 self._newest.put((jpeg, header, self._drone.pose(), time.monotonic()))
         finally:
             writer.close()
