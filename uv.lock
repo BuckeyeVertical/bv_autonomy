@@ -436,9 +436,17 @@ name = "bv-autonomy"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
+    { name = "geographiclib" },
+    { name = "mavsdk" },
+    { name = "mcap" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "piexif" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.optional-dependencies]
@@ -452,37 +460,19 @@ dfine = [
     { name = "transformers", version = "5.20.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "transformers", version = "5.22.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-gcs = [
-    { name = "aiohttp" },
-]
 link = [
     { name = "bv-link" },
-]
-localizer = [
-    { name = "geographiclib" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 ltdetr = [
     { name = "lightly-train" },
 ]
-mavsdk = [
-    { name = "mavsdk" },
-]
 opencv = [
     { name = "opencv-python" },
-]
-recorder = [
-    { name = "mcap" },
 ]
 replay = [
     { name = "av", version = "17.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-stitcher = [
-    { name = "piexif" },
 ]
 terrain = [
     { name = "rasterio", version = "1.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -491,24 +481,24 @@ terrain = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiohttp", marker = "extra == 'gcs'" },
+    { name = "aiohttp" },
     { name = "av", marker = "extra == 'replay'" },
     { name = "bv-link", marker = "extra == 'link'", git = "https://github.com/BuckeyeVertical/bv_link.git" },
-    { name = "geographiclib", marker = "extra == 'localizer'" },
+    { name = "geographiclib" },
     { name = "lightly-train", marker = "extra == 'ltdetr'" },
-    { name = "mavsdk", marker = "extra == 'mavsdk'", specifier = ">=4" },
-    { name = "mcap", marker = "extra == 'recorder'" },
+    { name = "mavsdk", specifier = ">=4" },
+    { name = "mcap" },
     { name = "numpy" },
     { name = "opencv-python", marker = "extra == 'opencv'" },
-    { name = "piexif", marker = "extra == 'stitcher'" },
+    { name = "piexif" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-asyncio", marker = "extra == 'dev'" },
     { name = "rasterio", marker = "extra == 'terrain'" },
-    { name = "scipy", marker = "extra == 'localizer'" },
+    { name = "scipy" },
     { name = "torch", marker = "extra == 'dfine'" },
     { name = "transformers", marker = "extra == 'dfine'", specifier = ">=5.20" },
 ]
-provides-extras = ["dev", "opencv", "dfine", "ltdetr", "localizer", "mavsdk", "stitcher", "gcs", "recorder", "replay", "link", "terrain"]
+provides-extras = ["dev", "opencv", "dfine", "ltdetr", "replay", "link", "terrain"]
 
 [[package]]
 name = "bv-link"

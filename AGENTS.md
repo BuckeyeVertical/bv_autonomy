@@ -36,6 +36,6 @@ different method. Different values (weights, thresholds, a camera's pipeline and
 calibration) are constructor arguments or a thin subclass like `Rx0Camera`. Competition
 logic goes in the mission, not a component.
 
-Put it next to `base.py` named after what it is (`bevy_camera.py`). Make heavy
-dependencies an optional extra in `pyproject.toml`, imported lazily in the folder's
-`__init__.py`. If the abstract changes, update the fake.
+Put it next to `base.py` named after what it is (`bevy_camera.py`). Packages every mission
+needs are regular dependencies in `pyproject.toml`. Make any other an optional extra,
+imported lazily in the folder's `__init__.py`. If the abstract changes, update the fake.

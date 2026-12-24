@@ -2,18 +2,13 @@
 name = "bv_autonomy"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["numpy"]
+dependencies = ["aiohttp", "geographiclib", "mavsdk>=4", "mcap", "numpy", "piexif", "scipy"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio"]
 opencv = ["opencv-python"]
 dfine = ["torch", "transformers>=5.20"]
 ltdetr = ["lightly-train"]
-localizer = ["geographiclib", "scipy"]
-mavsdk = ["mavsdk>=4"]
-stitcher = ["piexif"]
-gcs = ["aiohttp"]
-recorder = ["mcap"]
 replay = ["av"]
 link = ["bv_link @ git+https://github.com/BuckeyeVertical/bv_link.git"]
 terrain = ["rasterio"]
